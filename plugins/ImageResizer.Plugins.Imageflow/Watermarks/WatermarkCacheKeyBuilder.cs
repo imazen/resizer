@@ -72,7 +72,7 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
                 AppendSeparator();
                 sb.Append("q:");
                 bool firstParam = true;
-                foreach (string key in preprocessing.AllKeys)
+                foreach (string key in preprocessing.AllKeys.OrderBy(k => k, StringComparer.Ordinal))
                 {
                     var value = preprocessing[key];
                     if (string.IsNullOrEmpty(value)) continue;

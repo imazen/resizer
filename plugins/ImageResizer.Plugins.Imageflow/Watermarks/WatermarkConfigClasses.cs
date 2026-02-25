@@ -76,59 +76,6 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
         /// Original layer data for diagnostics
         /// </summary>
         public LegacyLayerInfo LegacyInfo { get; set; }
-        
-        /// <summary>
-        /// Generates a cache key for this watermark layer
-        /// </summary>
-        public string GetCacheKey()
-        {
-            var parts = new List<string>();
-            
-            // Path
-            if (!string.IsNullOrEmpty(Path))
-                parts.Add($"p:{Path}");
-            
-            // Preprocessing query
-            if (PreprocessingQuery != null && PreprocessingQuery.Count > 0)
-            {
-                var queryString = string.Join("&", PreprocessingQuery
-                    .AllKeys
-                    .Select(k => $"{k}={PreprocessingQuery[k]}"));
-                parts.Add($"q:{queryString}");
-            }
-            
-            // Options
-            if (Options != null)
-            {
-                if (Options.Opacity.HasValue)
-                    parts.Add($"o:{Options.Opacity.Value:F2}");
-                
-                if (Options.FitMode.HasValue)
-                    parts.Add($"fm:{Options.FitMode.Value}");
-                
-                if (Options.FitBox != null)
-                {
-                    if (Options.FitBox is WatermarkMargins margins)
-                    {
-                        parts.Add($"m:{margins.RelativeTo}:{margins.Left},{margins.Top},{margins.Right},{margins.Bottom}");
-                    }
-                    else if (Options.FitBox is WatermarkFitBox fitBox)
-                    {
-                        parts.Add($"fb:{fitBox.RelativeTo}:{fitBox.X1:F1},{fitBox.Y1:F1},{fitBox.X2:F1},{fitBox.Y2:F1}");
-                    }
-                }
-                
-                if (Options.Gravity != null)
-                {
-                    parts.Add($"g:{Options.Gravity.XPercent:F0},{Options.Gravity.YPercent:F0}");
-                }
-                
-                if (Options.MinCanvasWidth.HasValue || Options.MinCanvasHeight.HasValue)
-                    parts.Add($"min:{Options.MinCanvasWidth ?? 0}x{Options.MinCanvasHeight ?? 0}");
-            }
-            
-            return string.Join("|", parts);
-        }
     }
 
     /// <summary>
@@ -147,6 +94,20 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
         public bool Fill { get; set; }
         public string DrawAs { get; set; }
         public string ImageQuery { get; set; }
+
+        // Text layer specific properties
+        public string Text { get; set; }
+        public bool Vertical { get; set; }
+        public string Color { get; set; } // stored as string to be parsed later
+        public string OutlineColor { get; set; }
+        public string GlowColor { get; set; }
+        public string Font { get; set; }
+        public double Angle { get; set; }
+        public int FontSize { get; set; }
+        public string Style { get; set; }
+        public int OutlineWidth { get; set; }
+        public int GlowWidth { get; set; }
+        public string Rendering { get; set; }
     }
 
     /// <summary>

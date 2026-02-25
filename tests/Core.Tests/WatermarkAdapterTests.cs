@@ -449,14 +449,128 @@ namespace ImageResizer.Tests
 
             var config = CreateConfigWithXml(xml);
             var adapter = new WatermarkAdapter(config);
-            
+
             var alpha1Options = adapter.GetWatermarkOptions(new[] { "alpha1" })[0].options;
             var alpha255Options = adapter.GetWatermarkOptions(new[] { "alpha255" })[0].options;
-            
+
             // 0-1 range
             Assert.Equal(0.5f, alpha1Options.Opacity.Value, 2);
             // 0-255 range (128/255 ≈ 0.502)
             Assert.Equal(0.502f, alpha255Options.Opacity.Value, 3);
+        }
+
+        [Fact]
+        public void CacheKeyIsPopulated()
+        {
+            var xml = @"
+                <watermarks>
+                    <image name=""logo"" path=""~/logo.png"" right=""10px"" bottom=""10px"" />
+                </watermarks>";
+
+            var config = CreateConfigWithXml(xml);
+            var adapter = new WatermarkAdapter(config);
+
+            var options = adapter.GetWatermarkOptions(new[] { "logo" });
+            Assert.Single(options);
+            Assert.False(string.IsNullOrEmpty(options[0].cacheKey), "Cache key should be populated after parsing");
+            Assert.Contains("logo", options[0].cacheKey);
+        }
+
+        [Fact]
+        public void CacheKeyIsDeterministic()
+        {
+            var xml = @"
+                <watermarks>
+                    <image name=""logo"" path=""~/logo.png"" imageQuery=""alpha=0.5&amp;width=200"" right=""10px"" bottom=""10px"" />
+                </watermarks>";
+
+            var config1 = CreateConfigWithXml(xml);
+            var adapter1 = new WatermarkAdapter(config1);
+            var key1 = adapter1.GetWatermarkOptions(new[] { "logo" })[0].cacheKey;
+
+            var config2 = CreateConfigWithXml(xml);
+            var adapter2 = new WatermarkAdapter(config2);
+            var key2 = adapter2.GetWatermarkOptions(new[] { "logo" })[0].cacheKey;
+
+            Assert.Equal(key1, key2);
+        }
+
+        [Fact]
+        public void GroupCacheKeyIsPopulated()
+        {
+            var xml = @"
+                <watermarks>
+                    <group name=""composite"">
+                        <image path=""~/logo1.png"" left=""10px"" top=""10px"" />
+                        <image path=""~/logo2.png"" right=""10px"" bottom=""10px"" />
+                    </group>
+                </watermarks>";
+
+            var config = CreateConfigWithXml(xml);
+            var adapter = new WatermarkAdapter(config);
+
+            var options = adapter.GetWatermarkOptions(new[] { "composite" });
+            Assert.Equal(2, options.Count);
+            // Both layers share the group's cache key
+            Assert.False(string.IsNullOrEmpty(options[0].cacheKey));
+            Assert.Equal(options[0].cacheKey, options[1].cacheKey);
+            Assert.Contains("composite", options[0].cacheKey);
+        }
+
+        [Fact]
+        public void SAlphaIsExtractedAsOpacity()
+        {
+            var xml = @"
+                <watermarks>
+                    <image name=""salpha"" path=""~/logo.png"" imageQuery=""s.alpha=0.5"" />
+                </watermarks>";
+
+            var config = CreateConfigWithXml(xml);
+            var adapter = new WatermarkAdapter(config);
+
+            var options = adapter.GetWatermarkOptions(new[] { "salpha" });
+            Assert.Single(options);
+            Assert.Equal(0.5f, options[0].options.Opacity.Value, 2);
+            // s.alpha should be removed from preprocessing
+            var preprocessing = options[0].preprocessing;
+            Assert.Null(preprocessing?["s.alpha"]);
+        }
+
+        [Fact]
+        public void OtherImagesGeneratesWarning()
+        {
+            var xml = @"
+                <watermarks>
+                    <otherimages path=""~/watermarks/"" right=""10px"" bottom=""10px"" />
+                </watermarks>";
+
+            var config = CreateConfigWithXml(xml);
+            var adapter = new WatermarkAdapter(config);
+
+            var issues = adapter.GetIssues().ToList();
+            Assert.Contains(issues, i =>
+                i.Summary.Contains("otherimages") &&
+                i.Severity == IssueSeverity.Warning);
+        }
+
+        [Fact]
+        public void EmptyWatermarkNamesReturnEmptyOptions()
+        {
+            var xml = @"
+                <watermarks>
+                    <image name=""logo"" path=""~/logo.png"" />
+                </watermarks>";
+
+            var config = CreateConfigWithXml(xml);
+            var adapter = new WatermarkAdapter(config);
+
+            // Unknown names should return empty, not crash
+            var options = adapter.GetWatermarkOptions(new[] { "nonexistent" });
+            Assert.Empty(options);
+
+            // Empty array should work too
+            var options2 = adapter.GetWatermarkOptions(Array.Empty<string>());
+            Assert.Empty(options2);
         }
     }
 } 

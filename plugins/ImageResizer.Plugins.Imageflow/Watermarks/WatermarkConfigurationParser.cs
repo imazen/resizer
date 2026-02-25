@@ -101,11 +101,13 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
             var layer = ParseLayerConfig(node, false);
             if (layer != null)
             {
-                watermarks[name] = new WatermarkConfiguration
+                var config = new WatermarkConfiguration
                 {
                     Name = name,
                     Layers = new List<WatermarkLayerConfig> { layer }
                 };
+                config.CacheKey = WatermarkCacheKeyBuilder.BuildCacheKey(config);
+                watermarks[name] = config;
             }
         }
 
@@ -154,17 +156,23 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
 
             if (layers.Count > 0)
             {
-                watermarks[name] = new WatermarkConfiguration
+                var config = new WatermarkConfiguration
                 {
                     Name = name,
                     Layers = layers
                 };
+                config.CacheKey = WatermarkCacheKeyBuilder.BuildCacheKey(config);
+                watermarks[name] = config;
             }
         }
 
         private void ParseOtherImages(Node node)
         {
             otherImagesConfig = ParseLayerConfig(node, true);
+            AddIssue(IssueSeverity.Warning,
+                "otherimages configuration parsed but file lookup by filename is not supported",
+                "Use named watermark presets instead of relying on otherimages file matching",
+                node.ToString());
         }
 
         private WatermarkLayerConfig ParseLayerConfig(Node node, bool isOtherImages)
@@ -295,18 +303,6 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
             if (layer.Fill) return WatermarkConstraintMode.Fit;
             if (layer.Width != null || layer.Height != null) return WatermarkConstraintMode.Within;
             return WatermarkConstraintMode.Within;
-        }
-
-        private ResampleHints GetDefaultResampleHints()
-        {
-            return new ResampleHints
-            {
-                DownFilter = InterpolationFilter.Mitchell,
-                SharpenPercent = 15,
-                InterpolationColorspace = ScalingFloatspace.Srgb,
-                ResampleWhen = ResampleWhen.Size_Differs_Or_Sharpening_Requested,
-                SharpenWhen = SharpenWhen.Downscaling
-            };
         }
 
         private void AddIssue(IssueSeverity severity, string summary, string details, string affectedNode)

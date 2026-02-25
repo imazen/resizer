@@ -23,11 +23,14 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
             var options = baseOptions ?? new WatermarkOptions();
             var preprocessing = new Instructions(originalPreprocessing);
 
-            // Extract opacity/alpha
-            if (preprocessing["alpha"] != null)
+            // Extract opacity/alpha - check both "alpha" and "s.alpha" (resizer4 compatibility)
+            // Prefer "alpha" if both are present
+            var alphaValue = preprocessing["alpha"] ?? preprocessing["s.alpha"];
+            if (alphaValue != null)
             {
-                options.Opacity = ParseAlpha(preprocessing["alpha"]);
+                options.Opacity = ParseAlpha(alphaValue);
                 preprocessing.Remove("alpha");
+                preprocessing.Remove("s.alpha");
             }
 
             // Extract scale mode that affects constraint mode
@@ -233,6 +236,7 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
             {
                 // These are all handled by ResampleHints or WatermarkOptions
                 case "alpha":
+                case "s.alpha":
                 case "quality":
                 case "format":
                 case "scale":

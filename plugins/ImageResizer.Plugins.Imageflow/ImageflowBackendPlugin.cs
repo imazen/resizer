@@ -383,10 +383,11 @@ namespace ImageResizer.Plugins.Imageflow
             {
                 var watermarkNames = _watermarkAdapter.ParseWatermarkNames(watermarkStr);
                 var watermarkConfigs = _watermarkAdapter.GetWatermarkOptions(watermarkNames);
-                var watermarkCacheKey = watermarkConfigs.Select(c => c.cacheKey).Aggregate((a, b) => a + "|" + b);
-                if (!string.IsNullOrEmpty(watermarkCacheKey))
+                if (watermarkConfigs.Count > 0)
                 {
-                    currentKey += "|wm:" + watermarkCacheKey;
+                    var watermarkCacheKey = string.Join("|", watermarkConfigs.Select(c => c.cacheKey));
+                    if (!string.IsNullOrEmpty(watermarkCacheKey))
+                        currentKey += "|wm:" + watermarkCacheKey;
                 }
             }
             
