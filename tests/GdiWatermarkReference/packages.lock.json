@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETFramework,Version=v4.7.2": {
+      "ImageResizer": {
+        "type": "Direct",
+        "requested": "[4.2.8, )",
+        "resolved": "4.2.8",
+        "contentHash": "3OZKxlsyYr9Zxsz0KwXJ5S749azmjcPV4B344ssR/3oneEY6ZdTawDPochD4Z4RHBs4bYBf592lVhmEngxtZ7g=="
+      },
+      "ImageResizer.Plugins.SimpleFilters": {
+        "type": "Direct",
+        "requested": "[4.2.8, )",
+        "resolved": "4.2.8",
+        "contentHash": "9T/TDq5lTdS6id5xV3FnuKU874mY4NYvwDmSoSWDcH719sjtNv24Hrf9fq9KH0vX1JQXizB5YeljnkKtcpvgRQ==",
+        "dependencies": {
+          "ImageResizer": "4.2.8"
+        }
+      },
+      "ImageResizer.Plugins.Watermark": {
+        "type": "Direct",
+        "requested": "[4.2.8, )",
+        "resolved": "4.2.8",
+        "contentHash": "OWfoM1d9T0uKz9BYJcvkJahu+U+H3eJh6qYTUCn3ef8uYepW1mTMW46rQVqoRSS3qaQODwfCciw9Jssnr/rmbQ==",
+        "dependencies": {
+          "ImageResizer": "4.2.8"
+        }
+      }
+    },
+    ".NETFramework,Version=v4.7.2/win-x86": {}
+  }
+}

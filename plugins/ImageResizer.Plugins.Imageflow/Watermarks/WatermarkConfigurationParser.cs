@@ -201,7 +201,18 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
             // Parse path and query
             var path = attrs["path"];
             var imageQuery = CombineImageQueries(attrs["imageQuery"], path);
-            
+
+            // Add pixel-based width/height constraints to preprocessing.
+            // In GDI+, width/height constrain the watermark via MaxWidth/MaxHeight.
+            if (legacyInfo.Width != null && legacyInfo.Width.Type == DistanceUnit.Units.Pixels)
+            {
+                imageQuery["width"] = ((int)legacyInfo.Width.Value).ToString();
+            }
+            if (legacyInfo.Height != null && legacyInfo.Height.Type == DistanceUnit.Units.Pixels)
+            {
+                imageQuery["height"] = ((int)legacyInfo.Height.Value).ToString();
+            }
+
             // Convert position
             var positionConverter = new PositionConverter();
             var (fitBox, positionIssues) = positionConverter.ConvertPosition(legacyInfo);
@@ -212,7 +223,7 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
             {
                 FitBox = fitBox,
                 FitMode = GetFitMode(legacyInfo),
-                Gravity = ConstraintGravityHelper.FromContentAlignment(legacyInfo.Align),
+                Gravity = ComputeEffectiveGravity(legacyInfo),
                 Hints = settingsExtractor.ExtractResampleHints(imageQuery)
             };
             var (watermarkOptions, preprocessing) = settingsExtractor.ExtractWatermarkSettings(options, imageQuery);
@@ -296,6 +307,35 @@ namespace ImageResizer.Plugins.Imageflow.Watermarks
                 merged[key] = imageQuerySettings[key];
             }
             return merged;
+        }
+
+        /// <summary>
+        /// Computes effective gravity based on which margins are specified.
+        /// In GDI+, when only right/bottom are specified, the watermark anchors to
+        /// the bottom-right corner. The align attribute only affects positioning when
+        /// all three values in a dimension (left/right/width or top/bottom/height) are present.
+        /// </summary>
+        private ConstraintGravity ComputeEffectiveGravity(LegacyLayerInfo layer)
+        {
+            bool hasLeft = layer.Left != null;
+            bool hasRight = layer.Right != null;
+            bool hasTop = layer.Top != null;
+            bool hasBottom = layer.Bottom != null;
+
+            var alignGravity = ConstraintGravityHelper.FromContentAlignment(layer.Align);
+
+            // When only one side is specified, anchor to that side (matches GDI+ behavior)
+            float xPercent;
+            if (hasLeft && !hasRight) xPercent = 0;
+            else if (hasRight && !hasLeft) xPercent = 100;
+            else xPercent = alignGravity.XPercent;
+
+            float yPercent;
+            if (hasTop && !hasBottom) yPercent = 0;
+            else if (hasBottom && !hasTop) yPercent = 100;
+            else yPercent = alignGravity.YPercent;
+
+            return new ConstraintGravity(xPercent, yPercent);
         }
 
         private WatermarkConstraintMode GetFitMode(LegacyLayerInfo layer)
