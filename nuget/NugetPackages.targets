@@ -14,7 +14,7 @@
     </PropertyGroup>
 
     <ItemGroup Condition="!$(MSBuildProjectName.EndsWith('WebConfig'))">
-        <PackageReference Include="Microsoft.SourceLink.GitHub" Version="1.1.1" PrivateAssets="All"/>
+        <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.103" PrivateAssets="All"/>
     </ItemGroup>
     
     <PropertyGroup Condition="!$(MSBuildProjectName.EndsWith('Tests'))">

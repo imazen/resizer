@@ -1,11 +1,14 @@
 [assembly: Imazen.Common.Licensing.BuildDate("[removed]")]
-[assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/imazen/imageflow-dotnet-server")]
+[assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/imazen/imageflow-server")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ImageResizer")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ImageResizer.LicensingTests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ImageResizer.Plugins.Licensing")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ImageResizer.Plugins.LicensingPlugin")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ImageResizer.Plugins.LicensingTests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Imageflow.Server")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Imageflow.Server.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Imazen.Common.Tests")]
-[assembly: System.Runtime.Versioning.TargetFramework(".NETStandard,Version=v2.0", FrameworkDisplayName="")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2", FrameworkDisplayName=".NET Framework 4.7.2")]
 namespace Imazen.Common.Collections
 {
     public class ReverseEnumerable<T> : System.Collections.Generic.IEnumerable<T>, System.Collections.IEnumerable
@@ -144,9 +147,9 @@ namespace Imazen.Common.Instrumentation.Support.InfoAccumulators
     {
         public static void Add(this Imazen.Common.Instrumentation.Support.InfoAccumulators.IInfoAccumulator a, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string, string>> items) { }
         public static void Add(this Imazen.Common.Instrumentation.Support.InfoAccumulators.IInfoAccumulator a, string key, System.Guid value) { }
-        public static void Add(this Imazen.Common.Instrumentation.Support.InfoAccumulators.IInfoAccumulator a, string key, string value) { }
         public static void Add(this Imazen.Common.Instrumentation.Support.InfoAccumulators.IInfoAccumulator a, string key, bool? value) { }
         public static void Add(this Imazen.Common.Instrumentation.Support.InfoAccumulators.IInfoAccumulator a, string key, long? value) { }
+        public static void Add(this Imazen.Common.Instrumentation.Support.InfoAccumulators.IInfoAccumulator a, string key, string value) { }
         public static string ToQueryString(this Imazen.Common.Instrumentation.Support.InfoAccumulators.IInfoAccumulator a, int characterLimit) { }
     }
 }
