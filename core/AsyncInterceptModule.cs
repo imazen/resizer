@@ -75,6 +75,11 @@ namespace ImageResizer
             var ra = new HttpModuleRequestAssistant(app.Context, conf, this);
 
             var result = ra.PostAuthorize();
+            LogDebug(
+    $"URL={app.Context.Request.RawUrl}, " +
+    $"Result={result}, " +
+    $"Processing={ra.ProcessingIndicated}, " +
+    $"Caching={ra.CachingIndicated}");
 
             if (result == HttpModuleRequestAssistant.PostAuthorizeResult
                     .UnrelatedFileType) return; //Exit early, not our scene
@@ -232,8 +237,24 @@ namespace ImageResizer
                             Dest = outBuffer,
                             Source = inBuffer
                         };
+                        var builder = conf.GetImageBuilder();
 
-                        await conf.GetImageBuilder().BuildAsync(j, int.MaxValue, CancellationToken.None);
+                        LogDebug($"Instructions={j.Instructions.ToQueryString()}");
+                        LogDebug($"Builder={conf.GetImageBuilder().GetType().FullName}");
+                        try
+                        {
+                            await builder.BuildAsync(j, int.MaxValue, CancellationToken.None);
+
+                            LogDebug($"Output={outBuffer.Length}");
+                            LogDebug($"ResultMime={j.ResultInfo["result.mime"]}");
+                            LogDebug($"ResultExt={j.ResultInfo["result.ext"]}");
+                        }
+                        catch (Exception ex)
+                        {
+                            LogDebug("BuildAsync EXCEPTION: " + ex.ToString());
+                            throw;
+                        }
+
 
                         outBuffer.Seek(0, SeekOrigin.Begin);
                         await outBuffer.CopyToAsync(stream);
@@ -299,5 +320,30 @@ namespace ImageResizer
             //Remove the image from context items so we don't try to write response headers.
             httpContext.Items[conf.ResponseArgsKey] = null;
         }
+
+        [System.Diagnostics.Conditional("DEBUG")]
+
+        private static void LogDebug(string message)
+        {
+            try
+            {
+                var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} " +
+                           $"[Thread:{System.Threading.Thread.CurrentThread.ManagedThreadId}] " +
+                           message + Environment.NewLine;
+
+                var path = @"C:\Temp\ResizerDebug\resizer.log";
+
+                lock (_logLock)
+                {
+                    System.IO.File.AppendAllText(path, line);
+                }
+            }
+            catch
+            {
+                // Logging không được làm ảnh hưởng request
+            }
+        }
+
+        private static readonly object _logLock = new object();
     }
 }
