@@ -62,7 +62,17 @@ This is a full reference showing how to use each setting. You should *never* cop
 			     can contain any xml-safe characters, and should be as long as possible. URLs generated
 			     with one key will not work with another.
 			     See http://www.imageresizing.net/plugins/remotereader for details. -->
-			<remotereader signingKey="put a long and very secure key here"></remotereader>
+			<remotereader signingKey="put a long and very secure key here"
+			              allowAllSignedRequests="false"
+			              allowAllSignedRedirects="false"
+			              allowRedirects="5"
+			              requireHttps="true"
+			              blockPrivateNetworks="true">
+				<!-- <allow domain="example.com" /> -->
+				<!-- <allow domain="*.example.com" onlyWhenSigned="true" /> -->
+				<!-- <allowRedirect domain="cdn.example.com" /> -->
+				<!-- <deny domain="internal.example.com" /> -->
+			</remotereader>
 
 			<!-- The CloudFront plugin makes ImageResizer work nicely with CDNs that strip off query
 			     strings by default, such as Amazon CloudFront and Azure CDN. Change

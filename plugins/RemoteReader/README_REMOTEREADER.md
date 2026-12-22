@@ -8,7 +8,6 @@ There are 3 layers of security to prevent abuse.
 2. A whitelist approach is taken to sites. By default, no sites are allowed. You must handle the RemoteReaderPlugin.Current.AllowRemoteRequest event to permit sites (or portions of sites) to be relayed.
 4. The  plugin requires that all remote images be decoded and re-encoded. Files are never returned as-is. This ensures that the files are valid images, and prevents XSS attacks. This means that without a querystring, /remote/ image requests will not work.
 
-dot
 ## Syntax
 
 There are two syntax options.
@@ -72,6 +71,8 @@ All other exceptions are WebExceptions
 
 ## Example event handler for whitelisting part of a website for relay
 
+`AllowRemoteRequest` is raised for both the initial request (`args.IsRedirect == false`) and every redirect hop (`args.IsRedirect == true`, `args.RedirectDepth >= 1`, `args.OriginalRemoteUrl` set to the initial URL):
+
     using ImageResizer.Plugins.RemoteReader;
     
     protected void Application_Start(object sender, EventArgs e) {
@@ -79,7 +80,12 @@ All other exceptions are WebExceptions
     }
 
     static void Current_AllowRemoteRequest(object sender, RemoteRequestEventArgs args) {
-      if (args.RemoteUrl.StartsWith("http://atrustedwebsite.com/photos/", StringComparison.OrdinalIgnoreCase))
+      if (args.RemoteUrl.StartsWith("https://atrustedwebsite.com/photos/", StringComparison.OrdinalIgnoreCase))
+        args.DenyRequest = false;
+
+      // Example: allow redirects to a trusted CDN only when the original request was signed
+      if (args.IsRedirect && args.SignedRequest &&
+          args.RemoteUrl.StartsWith("https://cdn.atrustedwebsite.com/", StringComparison.OrdinalIgnoreCase))
         args.DenyRequest = false;
     }
 
