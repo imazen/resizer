@@ -28,12 +28,13 @@
       },
       "Microsoft.SourceLink.GitHub": {
         "type": "Direct",
-        "requested": "[10.0.103, )",
-        "resolved": "10.0.103",
-        "contentHash": "qZk7r40ftpZY+/sO019sgWAWfNqC2CLSspDdAxNYCJU/bCi/8jVwvOMjzb/d5gjCRNzQ4OCYgBfhdpQyVwLTyw==",
+        "requested": "[10.0.401, )",
+        "resolved": "10.0.401",
+        "contentHash": "LGmlwgP1Cx37JEWzyjS0o1/+xs/s/e3E2TBSuogI5ePA/9L0pfIfeYX0k5in7Bfcw8Nn2y2sG9jXxydTjiR2Fg==",
         "dependencies": {
-          "Microsoft.Build.Tasks.Git": "10.0.103",
-          "Microsoft.SourceLink.Common": "10.0.103"
+          "Microsoft.Build.Tasks.Git": "10.0.401",
+          "Microsoft.SourceLink.Common": "10.0.401",
+          "System.IO.Hashing": "10.0.12"
         }
       },
       "System.Memory": {
@@ -78,23 +79,23 @@
       },
       "Imageflow.NativeRuntime.win-x86": {
         "type": "Transitive",
-        "resolved": "2.1.1-rc10",
-        "contentHash": "3GndGoWvhDGxpYrT3t1SlSzFYIs35CyRU0NdgiZeg4NMrjMjXJHTUnLBdOIjQ8gYHLP42tW1FS4DNFnu8/idMg=="
+        "resolved": "2.3.1-rc01",
+        "contentHash": "eo6ig4luDCMbevQTmn4BR/RjdQ/dmflHYU1Mn6gdI8yqRvTJ4ZiGMRF/tgIdigGprsr/IojhWpeWdohKIECbNA=="
       },
       "Imageflow.NativeRuntime.win-x86_64": {
         "type": "Transitive",
-        "resolved": "2.1.1-rc10",
-        "contentHash": "cikOC8JCISfy+ycrBNKBxNVFLuZc+EED12lbIwJw0VthBECJrOnXLUtNFYEsLWLXrEn5OtCULZTPBIRM5o0UnA=="
+        "resolved": "2.3.1-rc01",
+        "contentHash": "rkUNn0BVgwobB05obVXEtrX4CvOpcIJ2A8InvO2vPJkRYgqjr5+GIKT0ItgCd90K30ozkWIyvG70KxDs/OL/dw=="
       },
       "Imageflow.Net": {
         "type": "Transitive",
-        "resolved": "0.14.1",
-        "contentHash": "OmTWaMzdmrvz34i/7Wz6MrkJ3RTPLGQD7ssV80cm525YpOrgd3RYymr7O6EIi2d4iNOQ61n+P48tEWvZwShVGg==",
+        "resolved": "0.15.2",
+        "contentHash": "9MyOfrgMOrC/r0+P0DF24MFanVpVprXewJBl7HIebV0/nc29Ewu/3B28PuHNcp1GV9bPk21N8EHElauWvjELNw==",
         "dependencies": {
           "Microsoft.IO.RecyclableMemoryStream": "[3.0.1, 4.0.0)",
           "System.Buffers": "4.6.1",
-          "System.Memory": "4.5.5",
-          "System.Text.Json": "6.0.11"
+          "System.Memory": "4.6.3",
+          "System.Text.Json": "8.0.6"
         }
       },
       "Microsoft.Bcl.AsyncInterfaces": {
@@ -107,8 +108,11 @@
       },
       "Microsoft.Build.Tasks.Git": {
         "type": "Transitive",
-        "resolved": "10.0.103",
-        "contentHash": "QoiCMcPuxC6eqRQmrmF9zBY96ejIznXtve/lJJbonGD9I5Aygf2AUCOWslGiCEtBbfWRSuUnepBjuuVOdAl5ag=="
+        "resolved": "10.0.401",
+        "contentHash": "ZYctNuT10V9IYyCFydy63DXx0ggZQuynuzQOdLvW62dPgzjIz7f0ISEP75RGiq1jFQh8p6TmGSqxeQZQ87LCig==",
+        "dependencies": {
+          "System.IO.Hashing": "10.0.12"
+        }
       },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
@@ -171,8 +175,8 @@
       },
       "Microsoft.SourceLink.Common": {
         "type": "Transitive",
-        "resolved": "10.0.103",
-        "contentHash": "cMtGW5/r0ck72Jg2QwZcNTX59z+iB/B1kW84VMa/eX8L19DhHIuIcQjfK0pgLLBxd60Jl0Bj9GUolcM0MnJnZA=="
+        "resolved": "10.0.401",
+        "contentHash": "u3rLxIwi/9MqDFaWGE/QQgLR1NBEzLOW2lv5+9OrZPDBYIAmFdYSWCWrR1ufpXWOqFn+x02TgKropl/oDuHmgA=="
       },
       "Microsoft.TestPlatform.ObjectModel": {
         "type": "Transitive",
@@ -191,6 +195,15 @@
         "type": "Transitive",
         "resolved": "1.5.0",
         "contentHash": "EXKiDFsChZW0RjrZ4FYHu9aW6+P4MCgEDCklsVseRfhoO0F+dXeMSsMRAlVXIo06kGJ/zv+2w1a2uc2+kxxSaQ=="
+      },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "10.0.12",
+        "contentHash": "jDix4bBMYnpZdSPcnY+KDV6ik3SRMzpMKby/bZl/XUwIiflwRNAFZ0oOl61R/pSaveIJ8t1gs2BUlrGsPs/bcg==",
+        "dependencies": {
+          "System.Buffers": "4.6.1",
+          "System.Memory": "4.6.3"
+        }
       },
       "System.Numerics.Vectors": {
         "type": "Transitive",
@@ -222,8 +235,8 @@
       },
       "System.Text.Json": {
         "type": "Transitive",
-        "resolved": "8.0.5",
-        "contentHash": "0f1B50Ss7rqxXiaBJyzUu9bWFOO2/zSlifZ/UNMdiIpDYe4cY4LQQicP4nirK1OS31I43rn062UIJ1Q9bpmHpg==",
+        "resolved": "8.0.6",
+        "contentHash": "BvSpVBsVN9b+Y+wONbvJOHd1HjXQf33+XiC28ZMOwRsYb42mz3Q8YHnpTSwpwJLqYCMqM+0UUVC3V+pi25XfkQ==",
         "dependencies": {
           "Microsoft.Bcl.AsyncInterfaces": "8.0.0",
           "System.Buffers": "4.5.1",
@@ -300,13 +313,13 @@
         "dependencies": {
           "ImageResizer": "[0.1.0--notset, )",
           "ImageResizer.Plugins.Licensing": "[0.1.0--notset, )",
-          "Imageflow.NativeRuntime.win-x86": "[2.1.1-rc10, )",
-          "Imageflow.NativeRuntime.win-x86_64": "[2.1.1-rc10, )",
-          "Imageflow.Net": "[0.14.1, )",
+          "Imageflow.NativeRuntime.win-x86": "[2.3.1-rc01, )",
+          "Imageflow.NativeRuntime.win-x86_64": "[2.3.1-rc01, )",
+          "Imageflow.Net": "[0.15.2, )",
           "Imazen.Common": "[0.9.0, )",
           "System.Memory": "[4.6.3, )",
           "System.Numerics.Vectors": "[4.6.1, )",
-          "System.Text.Json": "[8.0.5, )"
+          "System.Text.Json": "[8.0.6, )"
         }
       },
       "imageresizer.plugins.licensing": {

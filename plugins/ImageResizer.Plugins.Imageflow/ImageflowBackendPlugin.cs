@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Imageflow.Fluent;
 using ImageResizer.Configuration;
+using ImageResizer.Plugins.Basic;
 using Imazen.Common.Issues;
 using ImageResizer.ExtensionMethods;
 using ImageResizer.Resizing;
@@ -25,6 +26,25 @@ namespace ImageResizer.Plugins.Imageflow
             new List<string>(new[] { "wic", "freeimage", "imageflow" });
 
         private readonly bool _defaultBuilder = true;
+
+        private const int MaxRiapiListCommas = 16;
+        private const int MaxRiapiListValueLength = 512;
+
+        // Every RIAPI key parsed via split(',') in imageflow_riapi/src/ir4/parsing.rs.
+        private static readonly HashSet<string> CommaListRiapiKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "c",
+            "crop",
+            "s.roundcorners",
+            "c.gravity",
+            "anchor",
+        };
+
+        /// <summary>
+        /// Maximum source image input size in bytes before processing is rejected.
+        /// Defaults to 256 MiB. Set to <c>null</c> to disable the managed input size limit.
+        /// </summary>
+        public long? MaxInputBytes { get; set; } = 256L * 1024 * 1024;
         
         private WatermarkAdapter _watermarkAdapter;
         private WatermarkLoader _watermarkLoader;
@@ -38,6 +58,19 @@ namespace ImageResizer.Plugins.Imageflow
             _defaultBuilder = args.Get<bool>("defaultBuilder", true);
             _supportedBuilderStrings = args.GetAsString("builderStrings", "imageflow,wic,freeimage")
                 .Split(new[] { ',' }, StringSplitOptions.None);
+            var maxBytesStr = args["maxInputBytes"];
+            if (!string.IsNullOrWhiteSpace(maxBytesStr))
+            {
+                if (long.TryParse(maxBytesStr, out var maxBytes) && maxBytes > 0)
+                {
+                    MaxInputBytes = maxBytes;
+                }
+                else if (maxBytesStr.Equals("unlimited", StringComparison.OrdinalIgnoreCase) ||
+                         maxBytesStr.Equals("none", StringComparison.OrdinalIgnoreCase))
+                {
+                    MaxInputBytes = null;
+                }
+            }
         }
 
         public ImageFileType GuessOutputFileTypeIfSupported(Instructions commands, string virtualPath)
@@ -142,6 +175,72 @@ namespace ImageResizer.Plugins.Imageflow
             }
         }
 
+        internal static void ValidateRiapiInstructions(Instructions instructions, string commandString)
+        {
+            if (instructions != null)
+            {
+                foreach (string key in instructions.AllKeys)
+                {
+                    if (string.IsNullOrEmpty(key) || !CommaListRiapiKeys.Contains(key))
+                    {
+                        continue;
+                    }
+
+                    var value = instructions[key];
+                    if (string.IsNullOrEmpty(value))
+                    {
+                        continue;
+                    }
+
+                    if (value.Length > MaxRiapiListValueLength)
+                    {
+                        throw new ArgumentException(
+                            $"RIAPI parameter '{key}' exceeds maximum allowed length ({MaxRiapiListValueLength} characters).",
+                            nameof(instructions));
+                    }
+
+                    var commas = 0;
+                    for (var i = 0; i < value.Length; i++)
+                    {
+                        if (value[i] == ',' && ++commas > MaxRiapiListCommas)
+                        {
+                            throw new ArgumentException(
+                                $"RIAPI parameter '{key}' contains too many comma-separated values (maximum {MaxRiapiListCommas + 1}).",
+                                nameof(instructions));
+                        }
+                    }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(commandString))
+            {
+                if (!Uri.TryCreate("https://fakeurl/img.jpg?" + commandString, UriKind.Absolute, out _))
+                {
+                    throw new ArgumentException("The image command string is not a valid URI query.", nameof(commandString));
+                }
+            }
+        }
+
+        private SecurityOptions BuildSecurityOptions()
+        {
+            var sizeLimiting = c?.Plugins?.Get<SizeLimiting>();
+            var limits = sizeLimiting?.Limits;
+            if (limits != null &&
+                limits.TotalBehavior == SizeLimits.TotalSizeBehavior.ThrowException &&
+                limits.TotalSize.Width > 0 &&
+                limits.TotalSize.Height > 0)
+            {
+                var maxMegapixels = (float)Math.Ceiling(
+                    (double)limits.TotalSize.Width * limits.TotalSize.Height / 1_000_000.0);
+                return new SecurityOptions()
+                    .SetMaxEncodeSize(new FrameSizeLimit(
+                        (uint)limits.TotalSize.Width,
+                        (uint)limits.TotalSize.Height,
+                        maxMegapixels));
+            }
+            return null;
+        }
+
         private void DoJobWithImageflow(Stream source, ImageJob job)
         {
             //TODO: we should probably optimize this so instead of copying the unmanaged memory to a memory stream then
@@ -149,13 +248,26 @@ namespace ImageResizer.Plugins.Imageflow
 
             // The command string we're passing to Imageflow
             var commandString = job.Instructions.ToQueryString().Trim('?');
+            ValidateRiapiInstructions(job.Instructions, commandString);
+
+            var maxInputBytes = MaxInputBytes;
+            if (maxInputBytes.HasValue && source.CanSeek && source.Length - source.Position > maxInputBytes.Value)
+            {
+                throw new InvalidOperationException(
+                    $"Source image exceeds maximum allowed size of {maxInputBytes.Value} bytes.");
+            }
 
             var disposables = new List<IDisposable>();
             try{
             using (var imageflowJob = new global::Imageflow.Fluent.ImageJob())
             {
-                // Set up primary source
-                var primarySource = new StreamSource(source, false);
+                // Set up primary source (bounded when MaxInputBytes is configured so non-seekable streams are capped too)
+                var inputStream = maxInputBytes.HasValue && !source.CanSeek
+                    ? new NonClosingBoundedReadStream(source, maxInputBytes.Value)
+                    : source;
+                var primarySource = inputStream.CanSeek && inputStream.Position == 0
+                    ? BufferedStreamSource.BorrowEntireStream(inputStream)
+                    : BufferedStreamSource.BorrowStreamRemainder(inputStream);
                 
                 // Get watermarks if any
                 var watermarks = GetWatermarks(job.Instructions, disposables);
@@ -170,13 +282,16 @@ namespace ImageResizer.Plugins.Imageflow
                     builder = imageflowJob.BuildCommandString(primarySource, new BytesDestination(), commandString);
                 }
                 
-                var jobResult = builder
-                    .Finish()
-                    //.SetSecurityOptions(options.JobSecurityOptions)
-                    .InProcessAsync();
+                var finishBuilder = builder.Finish();
+                var securityOptions = BuildSecurityOptions();
+                if (securityOptions != null)
+                {
+                    finishBuilder = finishBuilder.SetSecurityOptions(securityOptions);
+                }
+                var jobResult = finishBuilder.InProcessAsync().GetAwaiter().GetResult();
 
-                var firstDecodeResult = jobResult.Result.DecodeResults.First();
-                var firstEncodeResult = jobResult.Result.EncodeResults.First();
+                var firstDecodeResult = jobResult.DecodeResults.First();
+                var firstEncodeResult = jobResult.EncodeResults.First();
 
                 job.ResultInfo["result.ext"] = firstEncodeResult.PreferredExtension ?? "jpg"; //Leaving this null causes the request to fail later;
                 job.ResultInfo["result.mime"] = firstEncodeResult.PreferredMimeType ?? "image/jpeg"; //Leaving this null causes the request to fail later;
@@ -396,5 +511,63 @@ namespace ImageResizer.Plugins.Imageflow
         }
 
         public IEnumerable<string> LicenseFeatureCodes => new[] { "R_Performance", "All_Products_Pack", "R_Imageflow" };
+
+        private sealed class NonClosingBoundedReadStream : Stream
+        {
+            private readonly Stream _inner;
+            private readonly long _maxBytes;
+            private long _totalRead;
+
+            public NonClosingBoundedReadStream(Stream inner, long maxBytes)
+            {
+                _inner = inner;
+                _maxBytes = maxBytes;
+            }
+
+            public override bool CanRead => _inner.CanRead;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+            public override void Flush() => _inner.Flush();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                var read = _inner.Read(buffer, offset, count);
+                if (read > 0)
+                {
+                    _totalRead += read;
+                    if (_totalRead > _maxBytes)
+                    {
+                        throw new InvalidOperationException(
+                            $"Source image exceeds maximum allowed size of {_maxBytes} bytes.");
+                    }
+                }
+                return read;
+            }
+
+            public override async System.Threading.Tasks.Task<int> ReadAsync(
+                byte[] buffer, int offset, int count, System.Threading.CancellationToken cancellationToken)
+            {
+                var read = await _inner.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+                if (read > 0)
+                {
+                    _totalRead += read;
+                    if (_totalRead > _maxBytes)
+                    {
+                        throw new InvalidOperationException(
+                            $"Source image exceeds maximum allowed size of {_maxBytes} bytes.");
+                    }
+                }
+                return read;
+            }
+        }
     }
 }

@@ -13,6 +13,7 @@ namespace ImageResizer.Plugins.Imageflow
         public ImageflowBackendPlugin() { }
         public ImageflowBackendPlugin(System.Collections.Specialized.NameValueCollection args) { }
         public System.Collections.Generic.IEnumerable<string> LicenseFeatureCodes { get; }
+        public long? MaxInputBytes { get; set; }
         protected override ImageResizer.Resizing.RequestedAction BuildJob(ImageResizer.ImageJob job) { }
         public System.Collections.Generic.IEnumerable<Imazen.Common.Issues.IIssue> GetIssues() { }
         public System.Collections.Generic.IEnumerable<string> GetSupportedFileExtensions() { }

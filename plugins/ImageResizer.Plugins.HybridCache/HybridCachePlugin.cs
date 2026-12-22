@@ -170,7 +170,7 @@ namespace ImageResizer.Plugins.HybridCache
             
             // And respond using the stream
             await new NewModuleHelpers().ProcessWithStreamCache(_logger, this._cache, context, plan);
-          
+            context.ApplicationInstance?.CompleteRequest();
         }
 
 

@@ -359,16 +359,18 @@ namespace ImageResizer.ProviderTests
         public void OpenInvalidId()
         {
             // Arrange
-            var virtualPath = pathPrefix + "NoFileExists.jpg";
+            var signingKey = "ag383ht23sag#laf#lafF#oyfafqewt;2twfqw";
+            var remoteUrl = "https://i.zr.io/ri/NoFileExists.jpg";
             IVirtualImageProvider reader = new RemoteReaderPlugin();
             var rs = new ResizerSection(
-                "<resizer><remotereader signingKey=\"ag383ht23sag#laf#lafF#oyfafqewt;2twfqw\" allowAllSignedRequests=\"true\" /></resizer>");
+                "<resizer><remotereader signingKey=\"" + signingKey + "\" allowAllSignedRequests=\"true\" /></resizer>");
             var c = new Config(rs);
             ((RemoteReaderPlugin)reader).Install(c);
-            var settings = Settings;
-            settings["hmac"] = "1uiNwp7bpsk";
-            settings["urlb64"] = "aHR0cDovL2Zhcm03LnN0YXRpYy5mbGlja3IuY29tLzYwMjEvTm9GaWxlRXhpc3RzLmpwZw";
-            var target = reader.GetFile(virtualPath, settings);
+            var signedUrl = ((RemoteReaderPlugin)reader).CreateSignedUrlWithKey(remoteUrl, "", signingKey);
+            var virtualPath = signedUrl.Substring(0, signedUrl.IndexOf('?'));
+            var queryStr = signedUrl.Substring(signedUrl.IndexOf('?'));
+            var signedQuery = new Instructions(queryStr);
+            var target = reader.GetFile(virtualPath, signedQuery);
 
             // Act
             var actual = Assert.Throws<FileNotFoundException>(() => target.Open());
