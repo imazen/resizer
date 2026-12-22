@@ -20,3 +20,4 @@ using ImageResizer.Util;
 
 // The following GUID is for the ID of the typelib if this project is exposed to COM
 [assembly: Guid("18c798fe-096c-4af5-8992-d2304f24c9f4")]
+[assembly: InternalsVisibleTo("ImageResizer.Plugins.RemoteReader.Tests")]

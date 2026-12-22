@@ -55,6 +55,24 @@ namespace ImageResizer.Plugins.RemoteReader {
         /// </summary>
         public string UserAgent { get; set; } = "ImageResizer";
 
+        /// <summary>
+        /// When true, only https:// URLs are permitted on initial requests and redirects (blocks http:// and https->http downgrades).
+        /// Defaults to false.
+        /// </summary>
+        public bool RequireHttps { get; set; }
+
+        /// <summary>
+        /// When true, rejects URLs whose host is or resolves to a non-public/reserved IPv4 or IPv6 address
+        /// (loopback, RFC 1918 LAN, link-local/cloud metadata, CGNAT, IPv6 ULA, IPv4-mapped IPv6, etc.)
+        /// on both initial requests and every redirect hop. Defaults to false.
+        /// </summary>
+        public bool BlockPrivateNetworks { get; set; }
+
+        internal Func<string, IPAddress[]> DnsResolverSync { get; set; }
+        internal Func<string, Task<IPAddress[]>> DnsResolverAsync { get; set; }
+
+        private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
+
 
 
         protected string remotePrefix = "~/remote";
@@ -80,9 +98,23 @@ namespace ImageResizer.Plugins.RemoteReader {
             c.Pipeline.PostAuthorizeRequestStart += Pipeline_PostAuthorizeRequestStart;
             c.Pipeline.RewriteDefaults += Pipeline_RewriteDefaults;
             c.Pipeline.PostRewrite += Pipeline_PostRewrite;
-            AllowedRedirects = c.get("remoteReader.allowedRedirects", AllowedRedirects);
+            // Support both documented "allowRedirects" and legacy "allowedRedirects".
+            // If both are explicitly specified, use the more restrictive (lower) value.
+            string allowRedirectsRaw = c.get("remoteReader.allowRedirects", null);
+            string allowedRedirectsRaw = c.get("remoteReader.allowedRedirects", null);
+            if (allowRedirectsRaw != null && allowedRedirectsRaw != null) {
+                int a = c.get("remoteReader.allowRedirects", AllowedRedirects);
+                int b = c.get("remoteReader.allowedRedirects", AllowedRedirects);
+                AllowedRedirects = Math.Max(0, Math.Min(a, b));
+            } else if (allowRedirectsRaw != null) {
+                AllowedRedirects = Math.Max(0, c.get("remoteReader.allowRedirects", AllowedRedirects));
+            } else if (allowedRedirectsRaw != null) {
+                AllowedRedirects = Math.Max(0, c.get("remoteReader.allowedRedirects", AllowedRedirects));
+            }
             SkipUriValidation = c.get("remoteReader.skipUriValidation", SkipUriValidation);
             UserAgent = c.get("remoteReader.userAgent", UserAgent);
+            RequireHttps = c.get("remoteReader.requireHttps", RequireHttps);
+            BlockPrivateNetworks = c.get("remoteReader.blockPrivateNetworks", BlockPrivateNetworks);
 
             return this;
         }
@@ -269,12 +301,65 @@ namespace ImageResizer.Plugins.RemoteReader {
         /// </summary>
         public event RemoteRequest AllowRemoteRequest;
 
-        private bool IsWhitelisted(RemoteRequestEventArgs request) {
-            var rr = c.getNode("remotereader");
-            var domain = new Uri(request.RemoteUrl).Host;
-            if (rr == null || string.IsNullOrEmpty(domain)) return false;
+        private bool IsAllowedScheme(Uri uri) {
+            if (uri == null || !uri.IsAbsoluteUri) return false;
+            if (RequireHttps) {
+                return uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+            }
+            return uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                   uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        }
 
-            foreach (Node n in rr.childrenByName("allow")) {
+        private bool IsWhitelisted(RemoteRequestEventArgs request) {
+            if (c == null) return false;
+            var rr = c.getNode("remotereader");
+            if (rr == null) return false;
+
+            Uri uri;
+            if (!Uri.TryCreate(request.RemoteUrl, UriKind.Absolute, out uri) || !IsAllowedScheme(uri))
+                return false;
+
+            var domain = uri.Host;
+            if (string.IsNullOrEmpty(domain)) return false;
+
+            if (request.IsRedirect) {
+                if (MatchesRuleNodes(rr.childrenByName("allowRedirect"), request, domain, checkForRedirects: false, matchOnRegexTimeout: false))
+                    return true;
+                if (MatchesRuleNodes(rr.childrenByName("allow"), request, domain, checkForRedirects: true, matchOnRegexTimeout: false))
+                    return true;
+                return false;
+            }
+
+            return MatchesRuleNodes(rr.childrenByName("allow"), request, domain, checkForRedirects: false, matchOnRegexTimeout: false);
+        }
+
+        private bool IsDenied(RemoteRequestEventArgs request) {
+            if (c == null) return false;
+            var rr = c.getNode("remotereader");
+            if (rr == null) return false;
+
+            Uri uri;
+            if (!Uri.TryCreate(request.RemoteUrl, UriKind.Absolute, out uri))
+                return true;
+
+            var domain = uri.Host;
+            if (string.IsNullOrEmpty(domain)) return true;
+
+            if (request.IsRedirect) {
+                if (MatchesRuleNodes(rr.childrenByName("denyRedirect"), request, domain, checkForRedirects: false, matchOnRegexTimeout: true))
+                    return true;
+                if (MatchesRuleNodes(rr.childrenByName("deny"), request, domain, checkForRedirects: true, matchOnRegexTimeout: true))
+                    return true;
+                return false;
+            }
+
+            return MatchesRuleNodes(rr.childrenByName("deny"), request, domain, checkForRedirects: false, matchOnRegexTimeout: true);
+        }
+
+        private static bool MatchesRuleNodes(IList<Node> nodes, RemoteRequestEventArgs request, string domain, bool checkForRedirects, bool matchOnRegexTimeout) {
+            foreach (Node n in nodes) {
+                if (checkForRedirects && !n.Attrs.Get("forRedirects", true)) continue;
+
                 bool onlyWhenSigned = n.Attrs.Get("onlyWhenSigned", false);
                 if (onlyWhenSigned && !request.SignedRequest) continue;
 
@@ -286,36 +371,68 @@ namespace ImageResizer.Plugins.RemoteReader {
                     else
                         hostMatches = domain.Equals(host, StringComparison.OrdinalIgnoreCase);
 
-                    if (!hostMatches) continue;//If any filter doesn't match, skip rule
+                    if (!hostMatches) continue; // If any filter doesn't match, skip rule
                 }
 
                 string regex = n.Attrs.Get("regex");
                 if (!string.IsNullOrEmpty(regex)) {
-                    var r = new Regex("^" + regex + "$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-                    regexMatches = r.IsMatch(request.RemoteUrl);
-                    if (!regexMatches) continue;//If any filter doesn't match, skip rule
+                    try {
+                        var r = new Regex("^" + regex + "$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline, RegexTimeout);
+                        regexMatches = r.IsMatch(request.RemoteUrl);
+                    } catch (RegexMatchTimeoutException) {
+                        regexMatches = matchOnRegexTimeout;
+                    }
+                    if (!regexMatches) continue; // If any filter doesn't match, skip rule
                 }
-                //If all specified filters match, allow the request. 
-                //This *is* supposed to be || not &&, because we already deal with non-matching filters via 'continue'.
+                // If all specified filters match, rule matches.
+                // This *is* supposed to be || not &&, because we already deal with non-matching filters via 'continue'.
                 if (hostMatches || regexMatches) return true;
-
             }
             return false;
+        }
+
+        private void AuthorizeRequest(RemoteRequestEventArgs request) {
+            Uri uri;
+            if (!Uri.TryCreate(request.RemoteUrl, UriKind.Absolute, out uri) || !IsAllowedScheme(uri))
+                throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+
+            if (BlockPrivateNetworks && RemoteIpValidator.IsPrivateIpLiteral(uri))
+                throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+
+            if (c != null) {
+                if (request.SignedRequest) {
+                    bool allowAll = request.IsRedirect
+                        ? c.get("remotereader.allowAllSignedRedirects", false)
+                        : c.get("remotereader.allowAllSignedRequests", false);
+                    if (allowAll) request.DenyRequest = false;
+                }
+
+                // Check the whitelist
+                if (request.DenyRequest && IsWhitelisted(request)) request.DenyRequest = false;
+
+                // Explicit <deny> / <denyRedirect> rules override allow rules and allowAllSigned*
+                if (!request.DenyRequest && IsDenied(request)) request.DenyRequest = true;
+            }
+
+            // Fire event
+            if (AllowRemoteRequest != null) AllowRemoteRequest(this, request);
+
+            if (request.DenyRequest)
+                throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+
+            // Re-verify scheme and IP literal in case an AllowRemoteRequest handler modified RemoteUrl
+            if (!Uri.TryCreate(request.RemoteUrl, UriKind.Absolute, out uri) || !IsAllowedScheme(uri))
+                throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+
+            if (BlockPrivateNetworks && RemoteIpValidator.IsPrivateIpLiteral(uri))
+                throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
         }
 
         public IVirtualFile GetFile(string virtualPath, System.Collections.Specialized.NameValueCollection queryString) {
             RemoteRequestEventArgs request = ParseRequest(virtualPath, queryString);
             if (request == null) throw new FileNotFoundException();
 
-            if (request.SignedRequest && c.get("remotereader.allowAllSignedRequests", false)) request.DenyRequest = false;
-
-            //Check the whitelist
-            if (request.DenyRequest && IsWhitelisted(request)) request.DenyRequest = false;
-     
-            //Fire event
-            if (AllowRemoteRequest != null) AllowRemoteRequest(this, request);
-
-            if (request.DenyRequest) throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+            AuthorizeRequest(request);
 
             return new RemoteSiteFile(virtualPath, request, this);
         }
@@ -325,62 +442,231 @@ namespace ImageResizer.Plugins.RemoteReader {
             string key = c.get("remoteReader.signingKey", String.Empty);
             if (string.IsNullOrEmpty(key))
                 issues.Add(new Issue("You are required to set a passphrase for securing remote URLs. Example: <resizer><remotereader signingKey=\"put a long and random passphrase here\" /> </resizer>"));
+
+            string allowRedirectsRaw = c.get("remoteReader.allowRedirects", null);
+            string allowedRedirectsRaw = c.get("remoteReader.allowedRedirects", null);
+            if (allowRedirectsRaw != null && allowedRedirectsRaw != null) {
+                int a = c.get("remoteReader.allowRedirects", 5);
+                int b = c.get("remoteReader.allowedRedirects", 5);
+                if (a != b) {
+                    issues.Add(new Issue("RemoteReader",
+                        "Conflicting 'allowRedirects' and 'allowedRedirects' settings on <remotereader>.",
+                        "Both 'allowRedirects' (" + a + ") and 'allowedRedirects' (" + b + ") are configured with different values. The lower value will be used; please remove one of the duplicate attributes.",
+                        IssueSeverity.ConfigurationError));
+                }
+            }
+            if ((allowRedirectsRaw != null && c.get("remoteReader.allowRedirects", 0) < 0) ||
+                (allowedRedirectsRaw != null && c.get("remoteReader.allowedRedirects", 0) < 0)) {
+                issues.Add(new Issue("RemoteReader",
+                    "Negative redirect limit configured on <remotereader>.",
+                    "A negative value for 'allowRedirects' or 'allowedRedirects' is invalid and will be treated as 0 (redirects disabled).",
+                    IssueSeverity.ConfigurationError));
+            }
             return issues;
 
         }
 
         /// <summary>
-        /// Returns a stream of the HTTP response to the specified URL with a 15 second timeout. 
+        /// Returns a stream of the HTTP response to the specified URL with a 15 second timeout.
         /// Throws a FileNotFoundException instead of a WebException for 404 errors.
-        /// Can throw a variety of exceptions: ProtocolViolationException, WebException,  FileNotFoundException,
-        /// SecurityException, NotSupportedException?, and InvalidOperationException?.
+        /// Can throw a variety of exceptions: ProtocolViolationException, WebException, FileNotFoundException,
+        /// SecurityException, NotSupportedException, and InvalidOperationException.
+        /// Note: Direct calls to GetUriStream (and ImageBuilder.Build with a URL) honor AllowedRedirects/maxRedirects
+        /// and restrict to http/https schemes, but do not enforce &lt;allow&gt;/&lt;allowRedirect&gt; or AllowRemoteRequest rules.
         /// </summary>
         /// <param name="uri"></param>
         /// <param name="maxRedirects"></param>
         /// <returns></returns>
         public Stream GetUriStream(Uri uri, int maxRedirects = -1) {
-            HttpWebResponse response = null;
-            try {
-                //This is IDisposable, but only disposes the stream we are returning. So we can't dispose it, and don't need to
-                response = CreateWebRequest(uri, maxRedirects).GetResponse() as HttpWebResponse;
-                return response.GetResponseStream();
-            } catch (WebException e) {
-                HandleWebResponseException(e, uri);
-                if (response != null) response.Close();
-                throw e;
-            } 
+            return GetUriStreamInternal(uri, maxRedirects, null);
         }
 
         /// <summary>
-        /// Returns a stream of the HTTP response to the specified URL with a 15 second timeout. 
+        /// Returns a stream of the HTTP response to the specified URL with a 15 second timeout.
         /// Throws a FileNotFoundException instead of a WebException for 404 errors.
-        /// Can throw a variety of exceptions: ProtocolViolationException, WebException,  FileNotFoundException,
-        /// SecurityException, NotSupportedException?, and InvalidOperationException?.
+        /// Can throw a variety of exceptions: ProtocolViolationException, WebException, FileNotFoundException,
+        /// SecurityException, NotSupportedException, and InvalidOperationException.
+        /// Note: Direct calls to GetUriStreamAsync honor AllowedRedirects/maxRedirects
+        /// and restrict to http/https schemes, but do not enforce &lt;allow&gt;/&lt;allowRedirect&gt; or AllowRemoteRequest rules.
         /// </summary>
         /// <param name="uri"></param>
         /// <param name="maxRedirects"></param>
         /// <returns></returns>
-        public async Task<Stream> GetUriStreamAsync(Uri uri, int maxRedirects = -1)
-        {
-            HttpWebResponse response = null;
-            try {
-                //This is IDisposable, but only disposes the stream we are returning. So we can't dispose it, and don't need to
-                response = await CreateWebRequest(uri, maxRedirects).GetResponseAsync() as HttpWebResponse;
-                return response.GetResponseStream();
-            } catch (WebException e) {
-                HandleWebResponseException(e, uri);
-                if (response != null) response.Close();
-                throw e;
+        public Task<Stream> GetUriStreamAsync(Uri uri, int maxRedirects = -1) {
+            return GetUriStreamInternalAsync(uri, maxRedirects, null);
+        }
+
+        internal Stream GetUriStreamForRequest(RemoteRequestEventArgs originalRequest, int maxRedirects = -1) {
+            return GetUriStreamInternal(new Uri(originalRequest.RemoteUrl), maxRedirects, originalRequest);
+        }
+
+        internal Task<Stream> GetUriStreamForRequestAsync(RemoteRequestEventArgs originalRequest, int maxRedirects = -1) {
+            return GetUriStreamInternalAsync(new Uri(originalRequest.RemoteUrl), maxRedirects, originalRequest);
+        }
+
+        private static bool IsRedirectResponse(HttpStatusCode statusCode, string location) {
+            int code = (int)statusCode;
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) return true;
+            if (code == 300 && !string.IsNullOrEmpty(location)) return true;
+            return false;
+        }
+
+        private int ResolveMaxRedirects(int maxRedirects) {
+            int effective = maxRedirects == -1 ? AllowedRedirects : maxRedirects;
+            return effective < 0 ? 0 : effective;
+        }
+
+        private Uri ResolveAndAuthorizeRedirect(Uri currentUri, string location, int redirectDepth, int effectiveMaxRedirects, RemoteRequestEventArgs originalRequest) {
+            if (redirectDepth > effectiveMaxRedirects) {
+                string msg = effectiveMaxRedirects == 0
+                    ? "Redirects are not allowed."
+                    : "Too many automatic redirections were attempted.";
+                throw new WebException(msg, WebExceptionStatus.ProtocolError);
+            }
+
+            if (string.IsNullOrEmpty(location))
+                throw new WebException("Redirect response did not contain a Location header.", WebExceptionStatus.ProtocolError);
+
+            Uri nextUri;
+            if (!Uri.TryCreate(currentUri, location, out nextUri) || !nextUri.IsAbsoluteUri)
+                throw new WebException("Invalid redirect Location header: " + location, WebExceptionStatus.ProtocolError);
+
+            if (!IsAllowedScheme(nextUri)) {
+                if (originalRequest != null)
+                    throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+                throw new WebException("Redirect to unsupported URI scheme: " + nextUri.Scheme, WebExceptionStatus.ProtocolError);
+            }
+
+            if (originalRequest != null) {
+                var redirectArgs = new RemoteRequestEventArgs {
+                    RemoteUrl = nextUri.AbsoluteUri,
+                    QueryString = originalRequest.QueryString != null
+                        ? new NameValueCollection(originalRequest.QueryString)
+                        : null,
+                    SignedRequest = originalRequest.SignedRequest,
+                    DenyRequest = true,
+                    IsRedirect = true,
+                    RedirectDepth = redirectDepth,
+                    OriginalRemoteUrl = originalRequest.RemoteUrl
+                };
+                AuthorizeRequest(redirectArgs);
+                nextUri = new Uri(redirectArgs.RemoteUrl);
+            }
+
+            return nextUri;
+        }
+
+        private void EnforcePublicNetworkSync(Uri uri, RemoteRequestEventArgs originalRequest) {
+            if (!BlockPrivateNetworks) return;
+            RemoteIpValidator.EnsurePublicHost(uri, DnsResolverSync, reason => {
+                if (originalRequest != null)
+                    throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+                throw new WebException("Blocked request to private or reserved IP address: " + reason, WebExceptionStatus.TrustFailure);
+            });
+        }
+
+        private Task EnforcePublicNetworkAsync(Uri uri, RemoteRequestEventArgs originalRequest) {
+            if (!BlockPrivateNetworks) return Task.FromResult(0);
+            return RemoteIpValidator.EnsurePublicHostAsync(uri, DnsResolverAsync, reason => {
+                if (originalRequest != null)
+                    throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+                throw new WebException("Blocked request to private or reserved IP address: " + reason, WebExceptionStatus.TrustFailure);
+            });
+        }
+
+        private Stream GetUriStreamInternal(Uri uri, int maxRedirects, RemoteRequestEventArgs originalRequest) {
+            if (!IsAllowedScheme(uri)) {
+                if (originalRequest != null)
+                    throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+                throw new NotSupportedException(RequireHttps
+                    ? "Only https URIs are supported."
+                    : "Only http and https URIs are supported.");
+            }
+
+            int effectiveMaxRedirects = ResolveMaxRedirects(maxRedirects);
+            Uri currentUri = uri;
+            int redirectCount = 0;
+
+            while (true) {
+                EnforcePublicNetworkSync(currentUri, originalRequest);
+
+                HttpWebResponse response = null;
+                try {
+                    response = CreateWebRequest(currentUri).GetResponse() as HttpWebResponse;
+                    if (response == null)
+                        throw new WebException("No HTTP response received.", WebExceptionStatus.ProtocolError);
+
+                    string location = response.Headers["Location"];
+                    if (IsRedirectResponse(response.StatusCode, location)) {
+                        response.Close();
+                        response = null;
+                        redirectCount++;
+                        currentUri = ResolveAndAuthorizeRedirect(currentUri, location, redirectCount, effectiveMaxRedirects, originalRequest);
+                        continue;
+                    }
+
+                    // This is IDisposable, but only disposes the stream we are returning. So we can't dispose it, and don't need to
+                    return response.GetResponseStream();
+                } catch (WebException e) {
+                    try {
+                        HandleWebResponseException(e, currentUri);
+                    } finally {
+                        if (response != null) response.Close();
+                    }
+                    throw;
+                }
             }
         }
 
-        private HttpWebRequest CreateWebRequest(Uri uri, int maxRedirects = -1) {
-            if (maxRedirects == -1) maxRedirects = AllowedRedirects;
+        private async Task<Stream> GetUriStreamInternalAsync(Uri uri, int maxRedirects, RemoteRequestEventArgs originalRequest) {
+            if (!IsAllowedScheme(uri)) {
+                if (originalRequest != null)
+                    throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+                throw new NotSupportedException(RequireHttps
+                    ? "Only https URIs are supported."
+                    : "Only http and https URIs are supported.");
+            }
+
+            int effectiveMaxRedirects = ResolveMaxRedirects(maxRedirects);
+            Uri currentUri = uri;
+            int redirectCount = 0;
+
+            while (true) {
+                await EnforcePublicNetworkAsync(currentUri, originalRequest).ConfigureAwait(false);
+
+                HttpWebResponse response = null;
+                try {
+                    response = await CreateWebRequest(currentUri).GetResponseAsync().ConfigureAwait(false) as HttpWebResponse;
+                    if (response == null)
+                        throw new WebException("No HTTP response received.", WebExceptionStatus.ProtocolError);
+
+                    string location = response.Headers["Location"];
+                    if (IsRedirectResponse(response.StatusCode, location)) {
+                        response.Close();
+                        response = null;
+                        redirectCount++;
+                        currentUri = ResolveAndAuthorizeRedirect(currentUri, location, redirectCount, effectiveMaxRedirects, originalRequest);
+                        continue;
+                    }
+
+                    // This is IDisposable, but only disposes the stream we are returning. So we can't dispose it, and don't need to
+                    return response.GetResponseStream();
+                } catch (WebException e) {
+                    try {
+                        HandleWebResponseException(e, currentUri);
+                    } finally {
+                        if (response != null) response.Close();
+                    }
+                    throw;
+                }
+            }
+        }
+
+        private HttpWebRequest CreateWebRequest(Uri uri) {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(uri);
             request.AutomaticDecompression = DecompressionMethods.Deflate | DecompressionMethods.GZip;
             request.Timeout = 15000; //Default to 15 seconds. Browser timeout is usually 30.
-            request.AllowAutoRedirect = maxRedirects != 0;
-            request.MaximumAutomaticRedirections = maxRedirects > 0 ? maxRedirects : 0;
+            request.AllowAutoRedirect = false;
             request.UserAgent = UserAgent;
             return request;
         }
@@ -388,8 +674,14 @@ namespace ImageResizer.Plugins.RemoteReader {
         private void HandleWebResponseException(WebException e, Uri uri) {
             var resp = e.Response as HttpWebResponse;
             if (e.Status == WebExceptionStatus.ProtocolError && resp != null) {
-                if (resp.StatusCode == HttpStatusCode.NotFound) throw new FileNotFoundException(String.Format("404 error: \"{0}\" not found.", uri), e);
-                if (resp.StatusCode == HttpStatusCode.Forbidden) throw new HttpException(403, String.Format("403 Not Authorized (from remote server) for : \"{0}\".", uri), e);
+                if (resp.StatusCode == HttpStatusCode.NotFound) {
+                    resp.Close();
+                    throw new FileNotFoundException(String.Format("404 error: \"{0}\" not found.", uri), e);
+                }
+                if (resp.StatusCode == HttpStatusCode.Forbidden) {
+                    resp.Close();
+                    throw new HttpException(403, String.Format("403 Not Authorized (from remote server) for : \"{0}\".", uri), e);
+                }
             }
         }
 
@@ -404,15 +696,7 @@ namespace ImageResizer.Plugins.RemoteReader {
             RemoteRequestEventArgs request = ParseRequest(virtualPath, queryString);
             if (request == null) throw new FileNotFoundException();
 
-            if (request.SignedRequest && c.get("remotereader.allowAllSignedRequests", false)) request.DenyRequest = false;
-
-            //Check the whitelist
-            if (request.DenyRequest && IsWhitelisted(request)) request.DenyRequest = false;
-
-            //Fire event
-            if (AllowRemoteRequest != null) AllowRemoteRequest(this, request);
-
-            if (request.DenyRequest) throw new ImageProcessingException(403, "The specified remote URL is not permitted.");
+            AuthorizeRequest(request);
 
             return Task.FromResult<IVirtualFileAsync>(new RemoteSiteFile(virtualPath, request, this));
         }
@@ -435,7 +719,7 @@ namespace ImageResizer.Plugins.RemoteReader {
         }
 
         public System.IO.Stream Open() {
-            using (var s = parent.GetUriStream(new Uri(this.request.RemoteUrl)))
+            using (var s = parent.GetUriStreamForRequest(this.request))
             {
                 return s.CopyToMemoryStream();
             }
@@ -447,7 +731,7 @@ namespace ImageResizer.Plugins.RemoteReader {
 
         public async Task<Stream> OpenAsync()
         {
-            using (var s = await parent.GetUriStreamAsync(new Uri(this.request.RemoteUrl)))
+            using (var s = await parent.GetUriStreamForRequestAsync(this.request).ConfigureAwait(false))
             {
                 return s.CopyToMemoryStream();
             }
