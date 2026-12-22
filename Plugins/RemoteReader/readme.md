@@ -77,6 +77,8 @@ All other exceptions are WebExceptions
 
 ## Example event handler for whitelisting part of a website for relay
 
+`AllowRemoteRequest` is raised for both the initial request (`args.IsRedirect == false`) and every redirect hop (`args.IsRedirect == true`, `args.RedirectDepth >= 1`, `args.OriginalRemoteUrl` set to the initial URL):
+
     using ImageResizer.Plugins.RemoteReader;
     
     protected void Application_Start(object sender, EventArgs e) {
@@ -84,7 +86,12 @@ All other exceptions are WebExceptions
     }
 
     static void Current_AllowRemoteRequest(object sender, RemoteRequestEventArgs args) {
-      if (args.RemoteUrl.StartsWith("http://atrustedwebsite.com/photos/", StringComparison.OrdinalIgnoreCase))
+      if (args.RemoteUrl.StartsWith("https://atrustedwebsite.com/photos/", StringComparison.OrdinalIgnoreCase))
+        args.DenyRequest = false;
+
+      // Example: allow redirects to a trusted CDN only when the original request was signed
+      if (args.IsRedirect && args.SignedRequest &&
+          args.RemoteUrl.StartsWith("https://cdn.atrustedwebsite.com/", StringComparison.OrdinalIgnoreCase))
         args.DenyRequest = false;
     }
   
