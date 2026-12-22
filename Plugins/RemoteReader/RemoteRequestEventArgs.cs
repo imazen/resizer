@@ -52,5 +52,20 @@ namespace ImageResizer.Plugins.RemoteReader {
             get { return denyRequest; }
             set { denyRequest = value; }
         }
+
+        /// <summary>
+        /// True if this event is being raised to authorize an HTTP redirect target rather than the initial request.
+        /// </summary>
+        public bool IsRedirect { get; set; }
+
+        /// <summary>
+        /// The 1-based redirect hop count (0 for the initial request, 1 for the first redirect, etc.).
+        /// </summary>
+        public int RedirectDepth { get; set; }
+
+        /// <summary>
+        /// For redirect authorization checks, the initial remote URL that initiated the request chain. Null for the initial request.
+        /// </summary>
+        public string OriginalRemoteUrl { get; set; }
     }
 }

@@ -32,8 +32,13 @@ Requires license, see http://imageresizing.net/plugins
 $plugins$
 </description>
 		<tags>ImageResizer RemoteReader HTTP Imazen Resizer imaging</tags>
+		<releaseNotes>Security and reliability update for RemoteReader (compatible with ImageResizer 4.2.x on .NET Framework 4.5+):
+- Honors both allowRedirects and allowedRedirects configuration attributes, and fixes ArgumentException when set to 0.
+- Follows HTTP redirects manually (300/301/302/303/307/308) and re-validates allow/deny rules, http/https scheme, and AllowRemoteRequest at every redirect hop.
+- Separates signed redirect rules (allowAllSignedRedirects defaults to false) and adds &lt;allowRedirect&gt;, &lt;deny&gt;, &lt;denyRedirect&gt;, forRedirects="false", requireHttps, blockPrivateNetworks (RFC 6890 IPv4/IPv6), and 200ms regex match timeouts.
+- Note: When installing RemoteReader 4.2.9 alongside ImageResizer 4.2.8 Core, /resizer.debug may show a benign version-mismatch warning because AssemblyFileVersion differs (4.2.9.0 vs 4.2.8.x); runtime behavior is unaffected.</releaseNotes>
 		<dependencies>
-		  <dependency id="ImageResizer" version="[$version$,)" />
+		  <dependency id="ImageResizer" version="[4.2.0,5.0)" />
 		</dependencies>
 	</metadata>
   	<files>

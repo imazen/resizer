@@ -37,9 +37,14 @@ It is possible to set 'allowAllSignedRequests=true', but you must handle the Rem
 
   <configuration>
     <resizer>
-      <remotereader signingKey="ag383ht23sag#laf#lafF#oyfafqewt;2twfqw" allowAllSignedRequests="false" allowRedirects="5">
+      <remotereader signingKey="ag383ht23sag#laf#lafF#oyfafqewt;2twfqw" allowAllSignedRequests="false" allowAllSignedRedirects="false" allowRedirects="5" requireHttps="false" blockPrivateNetworks="false">
         <allow domain="imageresizing.net" /> <!-- XML whitelisting requires V3.2 or higher -->
-        <allow domain="*.imageresizing.net" onlyWhenSigned="true"/> 
+        <allow domain="*.imageresizing.net" onlyWhenSigned="true"/>
+        <allow domain="origin.example.com" forRedirects="false" /> <!-- Only allowed as an initial URL, not as a redirect target -->
+        <allowRedirect domain="cdn.example.com" /> <!-- Allowed as a redirect target for unsigned or signed requests -->
+        <allowRedirect domain="*.s3.amazonaws.com" onlyWhenSigned="true" /> <!-- Allowed as a redirect target only for signed requests -->
+        <deny domain="internal.imageresizing.net" /> <!-- Overrides <allow> and allowAllSigned* -->
+        <denyRedirect domain="untrusted-cdn.example.com" /> <!-- Denies redirect targets only -->
       </remotereader>
       <plugins>
         <add name="RemoteReader" />
@@ -47,9 +52,21 @@ It is possible to set 'allowAllSignedRequests=true', but you must handle the Rem
     </resizer>
   </configuration>
 
-### AllowRedirects
+### Redirects and redirect authorization
 
-Redirects are supported, but default behavior is to throw a 500 error if more than 5 are used. You can configure the number of followed redirects with the allowRedirects setting, or set it to 0 to disable following redirects.
+Redirects (HTTP 301, 302, 303, 307, 308, and 300 with a `Location` header) are followed manually up to `allowRedirects` hops (defaults to `5`). Both `allowRedirects` and `allowedRedirects` are honored; set either to `0` to disable following redirects (if both are specified with different values, the lower value is used). Exceeding the redirect limit throws a `WebException` (HTTP 500).
+
+Every redirect hop is re-validated before being requested:
+
+1. **Scheme restriction:** Only `http://` and `https://` URLs are permitted (non-HTTP schemes such as `file://` or `ftp://` are always rejected with HTTP 403). Setting `requireHttps="true"` restricts both initial requests and redirect hops to `https://` only (blocking `https://` → `http://` downgrades).
+2. **Private / internal network blocking (`blockPrivateNetworks="true"`):** When enabled (defaults to `false` for backwards compatibility with intranet deployments), checks IP literals and pre-connect DNS resolution on both the initial URL and every redirect hop, rejecting loopback, RFC 1918 LAN, CGNAT (`100.64.0.0/10`), link-local / cloud metadata (`169.254.0.0/16`, `fd00:ec2::254`), IPv6 ULA (`fc00::/7`), IPv4-mapped IPv6 (`::ffff:0:0/96`), NAT64 (`64:ff9b::/96`), 6to4, Teredo, multicast, and reserved ranges. Note: on .NET Framework 4.7.2, `HttpWebRequest` performs its own internal DNS lookup at connect time, so pair `blockPrivateNetworks="true"` with domain allowlists and/or egress firewall rules if you need defense against DNS rebinding or globally-routable internal IPv6 subnets.
+3. **Signed vs. unsigned redirect rules:**
+   * Setting `allowAllSignedRequests="true"` authorizes the **initial** signed URL only; it does **not** automatically permit arbitrary redirect targets. To allow signed requests to redirect to any HTTP/HTTPS URL, explicitly set `allowAllSignedRedirects="true"` (defaults to `false`).
+   * `<allow>` rules apply to both initial requests and redirect targets (respecting `onlyWhenSigned="true|false"`), unless `forRedirects="false"` is set on the rule.
+   * `<allowRedirect>` rules apply **only** to redirect targets (also supporting `domain`, `regex`, and `onlyWhenSigned="true|false"`), allowing separate redirect policies for signed and unsigned requests.
+   * `<deny>` and `<denyRedirect>` rules override `<allow>`, `<allowRedirect>`, `allowAllSignedRequests`, and `allowAllSignedRedirects` (supporting `domain`, `regex`, `onlyWhenSigned`, and `forRedirects="false"` on `<deny>`). All regex rules use a 200ms match timeout (failing closed on timeout).
+   * The `AllowRemoteRequest` event is invoked on every redirect hop with `args.IsRedirect == true`, `args.RedirectDepth` (1-based), `args.OriginalRemoteUrl`, `args.SignedRequest`, and `args.RemoteUrl`, so event handlers can allow or deny redirects programmatically.
+4. **Direct API calls (`GetUriStream` / `GetUriStreamAsync` and `ImageBuilder.Build("http://...")`):** Direct programmatic calls to `GetUriStream`, `GetUriStreamAsync`, and `ImageBuilder.Build` with a URL honor `AllowedRedirects`/`maxRedirects`, `RequireHttps`, `BlockPrivateNetworks`, and `http`/`https` scheme restriction, but do **not** enforce `<allow>`, `<allowRedirect>`, `<deny>`, `<denyRedirect>`, `allowAllSignedRedirects`, or `AllowRemoteRequest` rules (those apply to HTTP requests handled via `RemoteReaderPlugin` as a virtual image provider).
 
 ## Exceptions
 
@@ -84,7 +101,9 @@ All other exceptions are WebExceptions
 
 ## Limitations of human-friendly syntax
 
-The human-friendly syntax has to go through the IIS and ASP.NET request filtering/normalization system, which may cause issues if your URLs have special characters or spaces.
+The human-friendly syntax always uses HTTP (not HTTPS). If the remote server requires HTTPS, you must use the signed URL approach (`CreateSignedUrl()`), which preserves the full URL including the scheme.
+
+The human-friendly syntax also has to go through the IIS and ASP.NET request filtering/normalization system, which may cause issues if your URLs have special characters or spaces.
 
 In 3.1.5 and higher, spaces are supported in URLs, but to support '+' characters in remote URLs, you have to [make a change in Web.config](http://stackoverflow.com/questions/1453218/is-enabling-double-escaping-dangerous), as IIS considers '+' dangerous by default ... for unknown reasons.
 
@@ -105,6 +124,14 @@ In 3.1.5 and higher, spaces are supported in URLs, but to support '+' characters
       </system.net>
     </configuration>
 
-## Non-ASCII URLs
+## Version history
 
-.NET [requires a tiny bit of configuration to allow non-ASCII characters in remote URLs](http://stackoverflow.com/questions/6107621/uri-iswellformeduristring-needs-to-be-updated).
+### v4.2.9
+
+* Targets .NET Framework 4.5 (binary drop-in compatible with ImageResizer 4.2.x).
+* Both `allowRedirects` and `allowedRedirects` configuration attributes are now honored, and setting either to `0` disables redirects without throwing `ArgumentException`.
+* Redirects are now followed manually and re-validated against allow/deny rules (`<allow>`, `<allowRedirect>`, `<deny>`, `<denyRedirect>`, `allowAllSignedRedirects`, `requireHttps`, `blockPrivateNetworks`, `AllowRemoteRequest`, and `http`/`https` scheme checks) on every hop.
+
+### v4.2.8 and prior
+
+This plugin has been stable since its initial release. No breaking changes.
