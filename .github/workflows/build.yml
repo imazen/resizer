@@ -61,13 +61,9 @@ jobs:
         shell: pwsh
         run: scoop install ffmpeg
 
-      - name: Install and start Azurite
+      - name: Install Azurite
         shell: pwsh
-        run: |
-          npm install -g azurite
-          $azuriteCmd = (Get-Command azurite.cmd -ErrorAction Stop).Source
-          Start-Process -FilePath $azuriteCmd -ArgumentList '--silent' -NoNewWindow
-          Start-Sleep -Seconds 2
+        run: npm install -g azurite
 
       - name: Install xunit runner
         run: nuget install xunit.runner.console -Version 2.9.3 -OutputDirectory Packages
@@ -119,11 +115,33 @@ jobs:
           Write-Host "Running $($testDlls.Count) test assemblies (x64):"
           $testDlls | ForEach-Object { Write-Host "  $_" }
 
-          if (Test-Path "Tests\binaries\release\x64") {
-            $env:PATH = "$(Resolve-Path 'Tests\binaries\release\x64');$env:PATH"
+          # Start Azurite within this step so the runner does not terminate it before tests run
+          $azuriteCmd = (Get-Command azurite.cmd -ErrorAction Stop).Source
+          $azuriteProc = Start-Process -FilePath $azuriteCmd -ArgumentList '--silent' -NoNewWindow -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $tcp = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 10000)
+                $tcp.Close()
+                $ready = $true
+                break
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $ready) { throw "Azurite failed to listen on 127.0.0.1:10000 within 15s" }
+
+            if (Test-Path "Tests\binaries\release\x64") {
+              $env:PATH = "$(Resolve-Path 'Tests\binaries\release\x64');$env:PATH"
+            }
+            & $xunit @testDlls -notrait "requiresmongo=true" -notrait "requiresinfra=true" -nologo
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            if ($azuriteProc -and -not $azuriteProc.HasExited) {
+              Stop-Process -Id $azuriteProc.Id -Force -ErrorAction SilentlyContinue
+            }
           }
-          & $xunit @testDlls -notrait "requiresmongo=true" -notrait "requiresinfra=true" -nologo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run tests (x86)
         shell: pwsh
@@ -151,11 +169,32 @@ jobs:
           Write-Host "Running $($testDlls.Count) test assemblies (x86):"
           $testDlls | ForEach-Object { Write-Host "  $_" }
 
-          if (Test-Path "Tests\binaries\release\x86") {
-            $env:PATH = "$(Resolve-Path 'Tests\binaries\release\x86');$env:PATH"
+          $azuriteCmd = (Get-Command azurite.cmd -ErrorAction Stop).Source
+          $azuriteProc = Start-Process -FilePath $azuriteCmd -ArgumentList '--silent' -NoNewWindow -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $tcp = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 10000)
+                $tcp.Close()
+                $ready = $true
+                break
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $ready) { throw "Azurite failed to listen on 127.0.0.1:10000 within 15s" }
+
+            if (Test-Path "Tests\binaries\release\x86") {
+              $env:PATH = "$(Resolve-Path 'Tests\binaries\release\x86');$env:PATH"
+            }
+            & $xunit @testDlls -notrait "requiresmongo=true" -notrait "requiresinfra=true" -nologo
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            if ($azuriteProc -and -not $azuriteProc.HasExited) {
+              Stop-Process -Id $azuriteProc.Id -Force -ErrorAction SilentlyContinue
+            }
           }
-          & $xunit @testDlls -notrait "requiresmongo=true" -notrait "requiresinfra=true" -nologo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run IIS Express integration tests (x64)
         shell: pwsh
