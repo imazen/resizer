@@ -285,7 +285,7 @@ namespace ImageResizer.Plugins.LicenseVerifier.Tests
 
                 Mock.Verify(httpHandler);
                 Assert.StartsWith(
-                    "https://s3-us-west-2.amazonaws.com/licenses.imazen.net/v1/licenses/latest/",
+                    "https://s3.us-west-2.amazonaws.com/licenses.imazen.net/v1/licenses/latest/",
                     invokedUri.ToString());
 
 
