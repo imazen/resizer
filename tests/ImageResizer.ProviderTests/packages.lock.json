@@ -4,9 +4,9 @@
     ".NETFramework,Version=v4.7.2": {
       "Imazen.Common": {
         "type": "Direct",
-        "requested": "[0.9.0, )",
-        "resolved": "0.9.0",
-        "contentHash": "zrfBs45C2nE3MqulRZLShJ1roSlbB4pOBcnazAZGf+Cw6JxrReGC8hZ83ObFuHmESPx4vMEtDtBDHpai/ADPVA==",
+        "requested": "[0.9.1, )",
+        "resolved": "0.9.1",
+        "contentHash": "LsUCYche6k1uZDWwiTZAdbCZ0zZogbrrYstqzV3UlrVVTlDFPHVdgLf0DUqITGteNqI0iQFPUCmCp8VPQ5/bdQ==",
         "dependencies": {
           "Microsoft.Extensions.Hosting.Abstractions": "2.2.0"
         }
@@ -428,7 +428,7 @@
       "imageresizer": {
         "type": "Project",
         "dependencies": {
-          "Imazen.Common": "[0.9.0, )",
+          "Imazen.Common": "[0.9.1, )",
           "System.Buffers": "[4.6.1, )",
           "System.Memory": "[4.6.3, )"
         }
@@ -440,7 +440,7 @@
           "ImageResizer": "[0.1.0--notset, )",
           "ImageResizer.Plugins.Licensing": "[0.1.0--notset, )",
           "ImageResizer.Storage": "[0.1.0--notset, )",
-          "Imazen.Common": "[0.9.0, )",
+          "Imazen.Common": "[0.9.1, )",
           "Microsoft.Azure.ConfigurationManager": "[4.0.0, )",
           "Newtonsoft.Json": "[13.0.4, )",
           "System.Memory": "[4.6.3, )",
@@ -455,7 +455,7 @@
           "Imageflow.NativeRuntime.win-x86": "[2.3.1-rc01, )",
           "Imageflow.NativeRuntime.win-x86_64": "[2.3.1-rc01, )",
           "Imageflow.Net": "[0.15.2, )",
-          "Imazen.Common": "[0.9.0, )",
+          "Imazen.Common": "[0.9.1, )",
           "System.Memory": "[4.6.3, )",
           "System.Numerics.Vectors": "[4.6.1, )",
           "System.Text.Json": "[8.0.6, )"
@@ -465,7 +465,7 @@
         "type": "Project",
         "dependencies": {
           "ImageResizer": "[0.1.0--notset, )",
-          "Imazen.Common": "[0.9.0, )",
+          "Imazen.Common": "[0.9.1, )",
           "System.Memory": "[4.6.3, )",
           "System.Numerics.Vectors": "[4.6.1, )"
         }
@@ -475,7 +475,7 @@
         "dependencies": {
           "ImageResizer": "[0.1.0--notset, )",
           "ImageResizer.Plugins.Licensing": "[0.1.0--notset, )",
-          "Imazen.Common": "[0.9.0, )",
+          "Imazen.Common": "[0.9.1, )",
           "System.Memory": "[4.6.3, )"
         }
       },
@@ -487,7 +487,7 @@
           "ImageResizer": "[0.1.0--notset, )",
           "ImageResizer.Plugins.Licensing": "[0.1.0--notset, )",
           "ImageResizer.Storage": "[0.1.0--notset, )",
-          "Imazen.Common": "[0.9.0, )",
+          "Imazen.Common": "[0.9.1, )",
           "System.Memory": "[4.6.3, )"
         }
       },
@@ -496,7 +496,7 @@
         "dependencies": {
           "ImageResizer": "[0.1.0--notset, )",
           "ImageResizer.Plugins.Licensing": "[0.1.0--notset, )",
-          "Imazen.Common": "[0.9.0, )",
+          "Imazen.Common": "[0.9.1, )",
           "System.Memory": "[4.6.3, )"
         }
       }
