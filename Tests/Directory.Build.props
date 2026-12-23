@@ -2,7 +2,7 @@
   <!-- Several test projects share the same Tests\binaries\<config>\ output folder.
        Unify System.Collections.Immutable to 7.0.0 (needed by protobuf-net in TinyCache.Tests)
        so older transitive 1.5.0 copies from other test projects do not overwrite 7.0.0. -->
-  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' and $(MSBuildProjectName.EndsWith('.Tests'))">
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' and $(MSBuildProjectName.EndsWith('.Tests')) and !Exists('$(MSBuildProjectDirectory)\packages.config')">
     <PackageReference Include="System.Collections.Immutable" Version="7.0.0" />
   </ItemGroup>
 </Project>
