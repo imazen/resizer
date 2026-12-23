@@ -78,7 +78,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Ghostscript.NET">
-      <Version>1.3.2</Version>
+      <Version>1.3.8</Version>
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
