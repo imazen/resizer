@@ -65,7 +65,8 @@ jobs:
         shell: pwsh
         run: |
           npm install -g azurite
-          Start-Process azurite -ArgumentList '--silent' -NoNewWindow
+          $azuriteCmd = (Get-Command azurite.cmd -ErrorAction Stop).Source
+          Start-Process -FilePath $azuriteCmd -ArgumentList '--silent' -NoNewWindow
           Start-Sleep -Seconds 2
 
       - name: Install xunit runner
