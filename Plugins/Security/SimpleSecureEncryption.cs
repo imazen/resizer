@@ -54,21 +54,27 @@ namespace ImageResizer.Plugins.Security {
 
         private byte[] GetKey() {
             if (key != null) return key;
-            var derive = new Rfc2898DeriveBytes(keyBasis, salt, 1000);
-            key = derive.GetBytes(KeySizeInBytes);
+            using (var derive = new Rfc2898DeriveBytes(keyBasis, salt, 1000)) {
+                key = derive.GetBytes(KeySizeInBytes);
+            }
             return key;
         }
 
-        private Rijndael GetAlgorithm() {
-            var rm = new RijndaelManaged();
-            rm.KeySize = KeySizeInBytes * 8;
-            rm.Mode = CipherMode.CBC;
-            rm.Padding = PaddingMode.PKCS7;
-            rm.BlockSize = BlockSizeInBytes * 8;
+        private Aes GetAlgorithm() {
+#if NETSTANDARD || NETCOREAPP || NET5_0_OR_GREATER
+            var aes = Aes.Create();
+#else
+            // AesCryptoServiceProvider is FIPS 140-2 validated on .NET Framework (unlike RijndaelManaged/AesManaged).
+            var aes = new AesCryptoServiceProvider();
+#endif
+            aes.KeySize = KeySizeInBytes * 8;
+            aes.Mode = CipherMode.CBC;
+            aes.Padding = PaddingMode.PKCS7;
+            aes.BlockSize = BlockSizeInBytes * 8;
 
             //Feedback size not needed - CBC uses entire block
 
-            return rm;
+            return aes;
         }
         /// <summary>
         /// Decrypts the specified data using a derived key and the specified IV
@@ -79,18 +85,13 @@ namespace ImageResizer.Plugins.Security {
         public byte[] Decrypt(byte[] data, byte[] iv) {
             if (iv.Length != BlockSizeInBytes) throw new ArgumentOutOfRangeException("The specified IV is invalid - an " + BlockSizeInBytes + " byte array is required.");
 
-            var rm = GetAlgorithm();
-            try {
-                using (var decrypt = rm.CreateDecryptor(GetKey(), iv))
+            using (var aes = GetAlgorithm()) {
+                using (var decrypt = aes.CreateDecryptor(GetKey(), iv))
                 using (var ms = new MemoryStream(data, 0, data.Length, false, true))
                 using (var s = new CryptoStream(ms, decrypt, CryptoStreamMode.Read)) {
                     return s.CopyToBytes();
-
                 }
-            } finally {
-                rm.Clear();
             }
-
         }
 
         /// <summary>
@@ -100,12 +101,11 @@ namespace ImageResizer.Plugins.Security {
         /// <param name="iv"></param>
         /// <returns></returns>
         public byte[] Encrypt(byte[] data, out byte[] iv) {
-            var rm = GetAlgorithm();
-            try {
-                rm.GenerateIV();
-                iv = rm.IV;
-                rm.Key = GetKey();
-                using (var encrypt = rm.CreateEncryptor())
+            using (var aes = GetAlgorithm()) {
+                aes.GenerateIV();
+                iv = aes.IV;
+                aes.Key = GetKey();
+                using (var encrypt = aes.CreateEncryptor())
                 using (var ms = new MemoryStream(data.Length / BlockSizeInBytes)) {
                     using (var s = new CryptoStream(ms, encrypt, CryptoStreamMode.Write)) {
                         s.Write(data, 0, data.Length);
@@ -115,8 +115,6 @@ namespace ImageResizer.Plugins.Security {
                         return ms.CopyToBytes();
                     }
                 }
-            } finally {
-                rm.Clear();
             }
         }
 

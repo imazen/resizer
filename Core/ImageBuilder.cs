@@ -144,7 +144,9 @@ namespace ImageResizer
         /// <param name="requestedInfo">Pass null to get the defaults ("source.width", source.height")</param>
         /// <returns></returns>
         public virtual IDictionary<string,object> LoadImageInfo(object source, IEnumerable<string> requestedInfo){
-            return Build(new ImageJob(source, requestedInfo)).ResultInfo;
+            var job = new ImageJob(source, requestedInfo);
+            job.Instructions["autorotate.default"] = "true";
+            return Build(job).ResultInfo;
         }
 
         /// <summary>
@@ -793,7 +795,7 @@ namespace ImageResizer
         protected override RequestedAction PostDecodeStream(ref Bitmap b, ResizeSettings settings)
         {
 
-            bool autorotate = settings.Get<bool>("autorotate", settings.Get<bool>("autorotate.default", false));
+            bool autorotate = settings != null && settings.Get<bool>("autorotate", settings.Get<bool>("autorotate.default", false));
 
             if (!autorotate) return RequestedAction.None;
 
@@ -807,7 +809,7 @@ namespace ImageResizer
             {
                 return RequestedAction.None;
             }
-            if (pi == null) return RequestedAction.None;
+            if (pi == null || pi.Value == null) return RequestedAction.None;
 
             int total = 0;
 

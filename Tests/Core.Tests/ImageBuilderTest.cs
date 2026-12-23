@@ -268,6 +268,40 @@ namespace ImageResizer.Tests {
 
         }
 
+        [Theory]
+        [InlineData((ushort)6, 20, 40)] // 90 deg CW -> portrait
+        [InlineData((ushort)8, 20, 40)] // 270 deg CW -> portrait
+        [InlineData((ushort)3, 40, 20)] // 180 deg -> stays landscape
+        [InlineData((ushort)1, 40, 20)] // normal -> stays landscape
+        public void LoadImageInfo_AppliesExifOrientation(ushort exifOrientation, int expectedWidth, int expectedHeight)
+        {
+            byte[] jpegBytes;
+            using (var bmp = GetBitmap(40, 20))
+            {
+                var prop = (System.Drawing.Imaging.PropertyItem)System.Runtime.Serialization.FormatterServices
+                    .GetUninitializedObject(typeof(System.Drawing.Imaging.PropertyItem));
+                prop.Id = 0x0112; // Orientation
+                prop.Type = 3; // SHORT (16-bit unsigned)
+                prop.Len = 2;
+                prop.Value = BitConverter.GetBytes(exifOrientation);
+                bmp.SetPropertyItem(prop);
+
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                    jpegBytes = ms.ToArray();
+                }
+            }
+
+            var c = new Config(new ResizerSection());
+            using (var input = new MemoryStream(jpegBytes))
+            {
+                var info = c.CurrentImageBuilder.LoadImageInfo(input, new[] { "source.width", "source.height" });
+                Assert.Equal(expectedWidth, (int)info["source.width"]);
+                Assert.Equal(expectedHeight, (int)info["source.height"]);
+            }
+        }
+
 
     }
 }
