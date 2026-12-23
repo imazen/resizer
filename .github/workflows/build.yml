@@ -6,14 +6,23 @@ on:
   pull_request:
     branches: [support/v4, develop]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0  # Full history for git tag detection
 
       - name: Setup MSBuild
@@ -35,11 +44,18 @@ jobs:
 
       - name: Install Scoop
         shell: pwsh
-        run: iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
+        run: |
+          iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
+          # Subsequent steps run in fresh shells.
+          "$HOME\scoop\shims" >> $env:GITHUB_PATH
 
       - name: Install Ghostscript
         shell: pwsh
-        run: scoop install ghostscript
+        run: |
+          scoop install ghostscript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # PdfRenderer loads gsdll64.dll directly.
+          "$(scoop prefix ghostscript)\bin" >> $env:GITHUB_PATH
 
       - name: Install FFmpeg
         shell: pwsh
@@ -172,11 +188,13 @@ jobs:
 
   test-fastscaling-arm64:
     runs-on: windows-11-arm
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Setup MSBuild
@@ -219,12 +237,23 @@ jobs:
       # so the stock xunit runner can't load the ARM64 C++/CLI DLL. We compile a tiny
       # ARM64 host exe that runs xunit via ExecuteAssembly, forcing the native ARM64 CLR.
       - name: Run FastScaling managed tests (ARM64)
-        shell: cmd
+        shell: pwsh
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=arm64 -no_logo
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $csc = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find MSBuild\Current\Bin\Roslyn\csc.exe
+          if (!$csc) { throw 'Visual Studio C# compiler not found' }
 
-          echo using System;class R{static int Main(string[] a){var r=new string[a.Length-1];Array.Copy(a,1,r,0,r.Length);return AppDomain.CurrentDomain.ExecuteAssembly(a[0],r);}}> arm64host.cs
-          csc /nologo /platform:arm64 /out:arm64host.exe arm64host.cs
+          @'
+          using System;
+          class Runner {
+              static int Main(string[] args) {
+                  var tests = new string[args.Length - 1];
+                  Array.Copy(args, 1, tests, 0, tests.Length);
+                  return AppDomain.CurrentDomain.ExecuteAssembly(args[0], tests);
+              }
+          }
+          '@ | Set-Content arm64host.cs
+          & $csc /nologo /platform:arm64 /out:arm64host.exe arm64host.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          arm64host.exe Packages\xunit.runner.console.2.9.3\tools\net481\xunit.console.exe Tests\binaries\release\ARM64\ImageResizer.Plugins.FastScaling.Tests.dll -nologo
-          if %ERRORLEVEL% neq 0 exit /b %ERRORLEVEL%
+          .\arm64host.exe Packages\xunit.runner.console.2.9.3\tools\net481\xunit.console.exe Tests\binaries\release\ARM64\ImageResizer.Plugins.FastScaling.Tests.dll -nologo
