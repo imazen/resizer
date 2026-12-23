@@ -57,14 +57,19 @@ namespace ImageResizer.Plugins.PdfRenderer
                                                                     ".pdf"
                                                                 };
         private static readonly XmlSerializer _pdfInfoSerializer = new XmlSerializer(typeof(PdfInfo));
+        private static readonly object _pdfInfoPathLock = new object();
         private static string _pdfInfoPath = null;
         /// <summary>
         ///
         /// </summary>
         private static string PdfInfoPath {
             get {
-                if (_pdfInfoPath == null)  _pdfInfoPath = GetPathInfoResource();
-                return _pdfInfoPath;
+                lock (_pdfInfoPathLock) {
+                    if (_pdfInfoPath == null || !File.Exists(_pdfInfoPath)) {
+                        _pdfInfoPath = GetPathInfoResource();
+                    }
+                    return _pdfInfoPath;
+                }
             }
         }
 
@@ -153,9 +158,11 @@ namespace ImageResizer.Plugins.PdfRenderer
                 if (s.CanSeek) {
                     //Check the header instead if no filename is present.
                     byte[] header = new byte[4];
-                    s.Read(header, 0, 4);
-                    bool isPdf = (header[0] == '%' && header[1] == 'P' && header[2] == 'D' && header[3] == 'F');
-                    s.Seek(-4, SeekOrigin.Current); //Restore position.
+                    int bytesRead = s.Read(header, 0, 4);
+                    bool isPdf = (bytesRead == 4 && header[0] == '%' && header[1] == 'P' && header[2] == 'D' && header[3] == 'F');
+                    if (bytesRead > 0) {
+                        s.Seek(-bytesRead, SeekOrigin.Current); //Restore position.
+                    }
 
                     if (!isPdf) return null;
                 } else {
@@ -207,9 +214,9 @@ namespace ImageResizer.Plugins.PdfRenderer
                 }
 
                 // Get the output size of the generated bitmap by applying the resize settings and media box.
-                Size outputSize = (pageInfo.Rotate == -90 || pageInfo.Rotate == 90) ? 
-                    GetOutputSize(settings, pageInfo.MediaBox.Height,pageInfo.MediaBox.Width) 
-                    : GetOutputSize(settings, pageInfo.MediaBox.Width, pageInfo.MediaBox.Height) ;
+                Size outputSize = (Math.Abs(pageInfo.Rotate % 180) == 90) ?
+                    GetOutputSize(settings, pageInfo.MediaBox.Height, pageInfo.MediaBox.Width)
+                    : GetOutputSize(settings, pageInfo.MediaBox.Width, pageInfo.MediaBox.Height);
 
 
                 
@@ -247,11 +254,13 @@ namespace ImageResizer.Plugins.PdfRenderer
                     _engine.Execute(ghostscriptSettings);
 
                     // NOTE: Do not dispose of memory stream because it is used as the backing source for the loaded bitmap.
+                    tempOutputPathInfo.Refresh();
                     MemoryStream memoryStream = new MemoryStream((int)tempOutputPathInfo.Length);
-                    using(FileStream fileStream = tempOutputPathInfo.Open(FileMode.Open))
+                    using(FileStream fileStream = tempOutputPathInfo.Open(FileMode.Open, FileAccess.Read, FileShare.Read))
                     {
                         StreamExtensions.CopyToStream(fileStream, memoryStream);
                     }
+                    memoryStream.Position = 0;
 
                     // Per ImagerResizer plugin example source code:
                     // NOTE: If the Bitmap class is used for decoding, read gdi-bugs.txt and make sure you set b.Tag to new BitmapTag(optionalPath,stream);
@@ -294,9 +303,11 @@ namespace ImageResizer.Plugins.PdfRenderer
 
         public IEnumerable<IIssue> GetIssues()
         {
-            if(!GhostscriptEngine.IsAvailable()) //Cached inside Ghostscript engine. 
+            if(!GhostscriptEngine.IsAvailable())
             {
-                string message = "Ghostscript native library for this platform not found: " + GhostscriptEngine.NativeFileName;
+                string message = "Ghostscript is not installed. Install via: winget install Ghostscript, " +
+                    "scoop install ghostscript, or download from https://ghostscript.com/releases/. " +
+                    "The PdfRenderer plugin no longer downloads Ghostscript binaries automatically.";
                 Issue issue = new Issue(message, IssueSeverity.Error);
                 return new IIssue[] { issue };
             }
@@ -375,9 +386,20 @@ namespace ImageResizer.Plugins.PdfRenderer
                                            {
                                                GhostscriptArgument.NoDisplay,
                                                GhostscriptArgument.Quiet,
-                                               {GhostscriptArgument.File, path},
-                                               PdfInfoPath
+                                               GhostscriptArgument.Batch
                                            };
+
+            // Ghostscript 9.50+ enables -dSAFER by default and requires --permit-file-read for files opened via -sFile=
+            Version nativeVersion = GhostscriptEngine.NativeVersion;
+            if(nativeVersion == null || nativeVersion.Major == 0 || nativeVersion >= new Version(9, 50))
+            {
+                settings.Add(GhostscriptArgument.Safer);
+                settings.Add(GhostscriptArgument.PermitFileRead, path);
+            }
+
+            settings.Add(GhostscriptArgument.File, path);
+            settings.Add(PdfInfoPath);
+
             output = _engine.Execute(settings);
 
             // Deserialize PDF info output from XML

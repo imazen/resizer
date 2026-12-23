@@ -242,6 +242,14 @@ namespace ImageResizer.Plugins.PdfRenderer.Ghostscript
         /// </summary>
         public const string Safer = "-dSAFER";
 
+        /// <summary>
+        ///   Adds a path, or list of paths, to the SAFER mode permitted file read list (Ghostscript 9.28+/10+).
+        /// </summary>
+        /// <example>
+        ///   --permit-file-read=C:\path\to\file.pdf
+        /// </example>
+        public const string PermitFileRead = "--permit-file-read=";
+
         #endregion
 
         #region Performance

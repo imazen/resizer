@@ -134,8 +134,9 @@ jobs:
           # (mirrors Build.fsx exclusions for x86 run)
           # Exclude: FakeBuilder (needs FSharp.Core), AllPlugins/CopyMetadata/TinyCache (x86 incompatible)
           # LicenseVerifier excluded from x86 (race condition in Test_Revocations; fully covered in x64)
+          # Pdf.Tests excluded from x86 (Scoop installs 64-bit Ghostscript only; fully covered in x64)
           $testDlls = @(Get-ChildItem "Tests\binaries\release\*Tests.dll" -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -notmatch "CoreFSharp|AllPlugins|CopyMetadata|TinyCache|FakeBuilder|LicenseVerifier|IISExpressTests" } |
+            Where-Object { $_.Name -notmatch "CoreFSharp|AllPlugins|CopyMetadata|TinyCache|FakeBuilder|LicenseVerifier|IISExpressTests|Pdf\.Tests" } |
             Select-Object -ExpandProperty FullName)
 
           # Add FastScaling x86 managed tests

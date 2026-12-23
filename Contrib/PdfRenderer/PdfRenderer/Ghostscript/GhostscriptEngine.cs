@@ -1,41 +1,53 @@
-﻿// Copyright (c) 2012 Jason Morse
+// Copyright (c) 2012 Jason Morse
 //
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files 
-// (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, 
-// merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is 
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files
+// (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify,
+// merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
 // furnished to do so, subject to the following conditions:
-// 
+//
 // The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES 
-// OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE 
-// LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+// OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+// LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 // CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
+using GhostscriptNET = global::Ghostscript.NET;
+using GhostscriptNETProcessor = global::Ghostscript.NET.Processor;
 
 namespace ImageResizer.Plugins.PdfRenderer.Ghostscript
 {
     /// <summary>
-    ///   Provides a managed interface to Ghostscript API.
+    ///   Provides a managed interface to Ghostscript API via Ghostscript.NET.
     /// </summary>
     /// <seealso href = "http://ghostscript.com/doc/current/API.htm" />
     public class GhostscriptEngine
     {
-        private delegate int GhostscriptMessageEventHandler(IntPtr instance, IntPtr source, int length);
-
         private static readonly object _syncObject = new object();
-        private static Version _nativeVersion;
+        private static readonly object _versionCacheLock = new object();
+        private static GhostscriptNET.GhostscriptVersionInfo _cachedVersionInfo;
+
+        private static string ExpectedDllName
+        {
+            get { return Environment.Is64BitProcess ? "gsdll64.dll" : "gsdll32.dll"; }
+        }
 
         public static string NativeFileName
         {
-            get { return GhostscriptNativeMethods.FileName; }
+            get
+            {
+                var versionInfo = GetVersionInfo();
+                return versionInfo != null ? versionInfo.DllPath : ExpectedDllName;
+            }
         }
 
         /// <summary>
@@ -48,11 +60,8 @@ namespace ImageResizer.Plugins.PdfRenderer.Ghostscript
         {
             get
             {
-                if(_nativeVersion == null)
-                {
-                    _nativeVersion = GetNativeVersion();
-                }
-                return _nativeVersion;
+                var versionInfo = GetVersionInfo();
+                return versionInfo != null ? versionInfo.Version : null;
             }
         }
 
@@ -63,13 +72,19 @@ namespace ImageResizer.Plugins.PdfRenderer.Ghostscript
         ///   True if the Ghostscript engine is available, otherwise false.
         /// </returns>
         /// <remarks>
-        ///   If the Ghostscript engine is not available, it's typically because the native Ghostscript library cannot 
-        ///   be loaded or has a version that is lower than 9.
+        ///   If the Ghostscript engine is not available, it's typically because the native Ghostscript library cannot
+        ///   be found or has a version that is lower than 9.
         /// </remarks>
         public static bool IsAvailable()
         {
-            Version version = NativeVersion;
-            return version != null && version.Major >= 9;
+            var versionInfo = GetVersionInfo();
+            if(versionInfo == null)
+            {
+                return false;
+            }
+
+            Version version = versionInfo.Version;
+            return version == null || version.Major == 0 || version.Major >= 9;
         }
 
         [SuppressMessage("Microsoft.Performance", "CA1822:MarkMembersAsStatic", Justification = "Intended to be member method.")]
@@ -80,77 +95,58 @@ namespace ImageResizer.Plugins.PdfRenderer.Ghostscript
                 throw new ArgumentNullException("settings");
             }
 
-            // Flatten settings into Ghostscript arguments
-            string[] arguments = GetArguments(settings);
+            // Flatten settings into Ghostscript arguments.
+            // Keep an unmodified copy for exception diagnostics because Ghostscript.NET mutates the array in-place.
+            string[] originalArguments = GetArguments(settings);
+            string[] processArguments = (string[])originalArguments.Clone();
 
-            // Use callback handlers to capture stdout and stderr. 
-            // NOTE: Delegates do not need to be pinned.
-            StringBuilder outputBuilder = new StringBuilder();
-            StringBuilder errorBuilder = new StringBuilder();
-            GhostscriptMessageEventHandler outputHandler = (i, s, l) => HandleOutputMessage(outputBuilder, s, l);
-            GhostscriptMessageEventHandler errorHandler = (i, s, l) => HandleOutputMessage(errorBuilder, s, l);
-            GhostscriptMessageEventHandler inputHandler = (i, s, l) => l;
+            string output;
 
             // NOTE: Ghostscript supports only one instance per process
-            int result;
             lock(_syncObject)
             {
-                // Create a new instance of Ghostscript. This instance is passed to most other gsapi functions. 
-                // The caller_handle will be provided to callback functions. 
-                IntPtr instance;
-                GhostscriptNativeMethods.NewInstance(out instance, IntPtr.Zero);
-
-                // Set the callback functions for stdio.
-                GhostscriptNativeMethods.SetMessageHandlers(instance, inputHandler, outputHandler, errorHandler);
-
-                // Initialise the interpreter. 
-                // This calls gs_main_init_with_args() in imainarg.c. See below for return codes. 
-                // The arguments are the same as the "C" main function: argv[0] is ignored and the user supplied arguments are 
-                // argv[1] to argv[argc-1].
-                result = GhostscriptNativeMethods.InitializeWithArguments(instance, arguments.Length, arguments);
-
-                // Exit the interpreter. 
-                // This must be called on shutdown if gsapi_init_with_args() has been called, and just before gsapi_delete_instance().
-                GhostscriptNativeMethods.Exit(instance);
-
-                // Destroy an instance of Ghostscript. 
-                // Before you call this, Ghostscript must have finished. 
-                // If Ghostscript has been initialised, you must call gsapi_exit before gsapi_delete_instance.
-                GhostscriptNativeMethods.DeleteInstance(instance);
-            }
-            
-            //Prevent the GC from collecting objects during Ghostscript execution
-            GC.KeepAlive(outputHandler);
-            GC.KeepAlive(errorHandler);
-            GC.KeepAlive(inputHandler);
-
-            // Check for errors. Zero and e_Quit(-101) are not errors.
-            string output = outputBuilder.ToString();
-            if(result != 0 && result != -101)
-            {
-                // Use error as message if output is empty
-                string error = errorBuilder.ToString();
-                if(string.IsNullOrEmpty(output))
+                var versionInfo = GetVersionInfo();
+                if(versionInfo == null)
                 {
-                    output = error;
+                    throw new GhostscriptException("Ghostscript is not installed or could not be found.");
                 }
 
-                GhostscriptException exception = new GhostscriptException(output);
-                exception.Data["args"] = arguments;
-                exception.Data["stderr"] = error;
-                throw exception;
+                var stdIO = new OutputCapturingStdIO();
+                using(var processor = new GhostscriptNETProcessor.GhostscriptProcessor(versionInfo, false))
+                {
+                    try
+                    {
+                        processor.Process(processArguments, stdIO);
+                    }
+                    catch(GhostscriptNET.GhostscriptException ex)
+                    {
+                        string capturedOutput = stdIO.OutputBuilder.ToString();
+                        string capturedError = stdIO.ErrorBuilder.ToString();
+
+                        string message = string.IsNullOrEmpty(capturedOutput) ? capturedError : capturedOutput;
+                        if(string.IsNullOrEmpty(message))
+                        {
+                            message = ex.Message;
+                        }
+
+                        var exception = new GhostscriptException(message, ex);
+                        exception.Data["args"] = originalArguments;
+                        exception.Data["stderr"] = capturedError;
+                        throw exception;
+                    }
+                }
+
+                output = stdIO.OutputBuilder.ToString();
             }
 
-            // Return the output message
             return output;
         }
 
         private static string[] GetArguments(GhostscriptSettings settings)
         {
             // Flatten Ghostscript engine settings into string array
-            // - first argument ignore (argv[0])
+            // - first argument ignored (argv[0])
             // - input path as last argument
-            string[] arguments;
             List<string> argumentItems = new List<string> { string.Empty };
             foreach(string key in settings.AllKeys)
             {
@@ -166,198 +162,574 @@ namespace ImageResizer.Plugins.PdfRenderer.Ghostscript
                     argumentItems.AddRange(items);
                 }
             }
-            arguments = argumentItems.ToArray();
-            return arguments;
+            return argumentItems.ToArray();
         }
 
-        [SuppressMessage("Microsoft.Security", "CA2122:DoNotIndirectlyExposeMethodsWithLinkDemands", Justification = "Security not exposed.")]
-        private static Version GetNativeVersion()
+        private static GhostscriptNET.GhostscriptVersionInfo GetVersionInfo()
         {
-            // Get the Ghostscript version. 
-            //      GPL Ghostscript
-            //      Copyright Some Company
-            //      815
-            //      20040922            
-            // Extracted as a structure but we're only interested in the 3rd field (815).
-            GhostscriptNativeMethods.GhostscriptVersion ghostscriptVersion = new GhostscriptNativeMethods.GhostscriptVersion();
+            lock(_versionCacheLock)
+            {
+                if(_cachedVersionInfo != null)
+                {
+                    if(!string.IsNullOrEmpty(_cachedVersionInfo.DllPath) && File.Exists(_cachedVersionInfo.DllPath))
+                    {
+                        return _cachedVersionInfo;
+                    }
+
+                    // Cached DLL no longer exists (e.g. Ghostscript uninstalled or moved); re-discover
+                    _cachedVersionInfo = null;
+                }
+
+                var discovered = DiscoverVersionInfo();
+                if(discovered != null)
+                {
+                    _cachedVersionInfo = discovered;
+                }
+
+                return discovered;
+            }
+        }
+
+        private static GhostscriptNET.GhostscriptVersionInfo DiscoverVersionInfo()
+        {
+            string dllName = ExpectedDllName;
+
+            // 1. Standard HKLM Windows registry lookup via Ghostscript.NET
+            var fromHklm = FindFromGhostscriptNetRegistry();
+            if(fromHklm != null)
+            {
+                return fromHklm;
+            }
+
+            // 2. Per-user HKCU Windows registry lookup (e.g. Scoop non-global installs)
+            var fromHkcu = FindFromRegistryHive(RegistryHive.CurrentUser);
+            if(fromHkcu != null)
+            {
+                return fromHkcu;
+            }
+
+            // 3. Application / assembly directory
+            var fromAppDir = FindInApplicationDirectories(dllName);
+            if(fromAppDir != null)
+            {
+                return fromAppDir;
+            }
+
+            // 4. PATH environment variable (e.g. Scoop bin/lib on PATH, portable/CI installs)
+            var fromPath = FindInPathEnvironment(dllName);
+            if(fromPath != null)
+            {
+                return fromPath;
+            }
+
+            // 5. Standard installation directories (Program Files\gs, C:\gs, Scoop default directories)
+            var fromStandardDirs = FindInStandardInstallDirectories(dllName);
+            if(fromStandardDirs != null)
+            {
+                return fromStandardDirs;
+            }
+
+            return null;
+        }
+
+        private static GhostscriptNET.GhostscriptVersionInfo FindFromGhostscriptNetRegistry()
+        {
             try
             {
-                GhostscriptNativeMethods.GetRevision(ref ghostscriptVersion, Marshal.SizeOf(ghostscriptVersion));
+                var versions = GhostscriptNET.GhostscriptVersionInfo.GetInstalledVersions();
+                if(versions == null || versions.Count == 0)
+                {
+                    return null;
+                }
+
+                GhostscriptNET.GhostscriptVersionInfo best = null;
+                foreach(var candidate in versions)
+                {
+                    if(candidate == null || string.IsNullOrEmpty(candidate.DllPath))
+                    {
+                        continue;
+                    }
+
+                    var validated = TryCreateVersionInfo(candidate.DllPath, candidate.Version, candidate.LibPath, candidate.LicenseType);
+                    if(validated == null)
+                    {
+                        continue;
+                    }
+
+                    if(best == null || CompareCandidates(validated, best) > 0)
+                    {
+                        best = validated;
+                    }
+                }
+
+                return best;
             }
-            catch(DllNotFoundException)
+            catch
             {
                 return null;
             }
-            catch(MissingMethodException)
+        }
+
+        private static GhostscriptNET.GhostscriptVersionInfo FindFromRegistryHive(RegistryHive hive)
+        {
+            var licenseKeys = new[]
+            {
+                new KeyValuePair<string, GhostscriptNET.GhostscriptLicense>("SOFTWARE\\GPL Ghostscript", GhostscriptNET.GhostscriptLicense.GPL),
+                new KeyValuePair<string, GhostscriptNET.GhostscriptLicense>("SOFTWARE\\Artifex Ghostscript", GhostscriptNET.GhostscriptLicense.Artifex),
+                new KeyValuePair<string, GhostscriptNET.GhostscriptLicense>("SOFTWARE\\AFPL Ghostscript", GhostscriptNET.GhostscriptLicense.AFPL)
+            };
+
+            RegistryView view = Environment.Is64BitProcess ? RegistryView.Registry64 : RegistryView.Registry32;
+            GhostscriptNET.GhostscriptVersionInfo best = null;
+
+            try
+            {
+                using(RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, view))
+                {
+                    foreach(var entry in licenseKeys)
+                    {
+                        using(RegistryKey gsKey = baseKey.OpenSubKey(entry.Key))
+                        {
+                            if(gsKey == null)
+                            {
+                                continue;
+                            }
+
+                            foreach(string subKeyName in gsKey.GetSubKeyNames())
+                            {
+                                try
+                                {
+                                    using(RegistryKey verKey = gsKey.OpenSubKey(subKeyName))
+                                    {
+                                        if(verKey == null)
+                                        {
+                                            continue;
+                                        }
+
+                                        string gsDll = verKey.GetValue("GS_DLL") as string;
+                                        string gsLib = verKey.GetValue("GS_LIB") as string;
+                                        Version parsedVersion = TryParseVersion(subKeyName);
+
+                                        var validated = TryCreateVersionInfo(gsDll, parsedVersion, gsLib, entry.Value);
+                                        if(validated != null && (best == null || CompareCandidates(validated, best) > 0))
+                                        {
+                                            best = validated;
+                                        }
+                                    }
+                                }
+                                catch
+                                {
+                                    // Skip unreadable subkey
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch
             {
                 return null;
             }
 
-            // Convert version from integer such as '914' to Version object 9.14
-            string versionText = ((double)ghostscriptVersion.Revision / 100).ToString(CultureInfo.InvariantCulture);
-            return new Version(versionText);
+            return best;
         }
 
-        public int HandleOutputMessage(StringBuilder builder, IntPtr source, int length)
+        private static GhostscriptNET.GhostscriptVersionInfo FindInApplicationDirectories(string dllName)
         {
-            string text;
-            if(length > 0)
+            var probeDirs = new List<string>();
+            try
             {
-                // Marshal unmanaged output to local buffer
-                byte[] buffer = new byte[length];
-                Marshal.Copy(source, buffer, 0, buffer.Length);
-
-                // Determine encoding style
-                System.Text.Encoding encoding = System.Text.Encoding.ASCII;
-                if(length > 2)
+                string assemblyDir = Path.GetDirectoryName(typeof(GhostscriptEngine).Assembly.Location);
+                if(!string.IsNullOrEmpty(assemblyDir))
                 {
-                    // Try to detect if UNICODE by looking for byte order mark and assigning appropriate encoder
-                    if(buffer[0] == 0xFE && buffer[1] == 0xFF)
-                    {
-                        encoding = System.Text.Encoding.BigEndianUnicode;
-                    }
-                    else if(buffer[0] == 0xFF && buffer[1] == 0xFE)
-                    {
-                        encoding = System.Text.Encoding.Unicode;
-                    }
+                    probeDirs.Add(assemblyDir);
                 }
-
-                // Perform decode
-                text = encoding.GetString(buffer, 0, buffer.Length);
-                builder.Append(text);
             }
-            return length;
+            catch
+            {
+                // Ignore dynamic/in-memory assembly location failures
+            }
+
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                if(!string.IsNullOrEmpty(baseDir))
+                {
+                    probeDirs.Add(baseDir);
+                }
+            }
+            catch
+            {
+                // Ignore
+            }
+
+            foreach(string dir in probeDirs.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var found = TryCreateVersionInfo(Path.Combine(dir, dllName));
+                if(found != null)
+                {
+                    return found;
+                }
+            }
+
+            return null;
         }
 
-        private static class GhostscriptNativeMethods
+        private static GhostscriptNET.GhostscriptVersionInfo FindInPathEnvironment(string dllName)
         {
-            private static readonly bool _is64BitProcess = IntPtr.Size == 8;
-
-            public static string FileName
+            string pathEnv = Environment.GetEnvironmentVariable("PATH");
+            if(string.IsNullOrEmpty(pathEnv))
             {
-                get
+                return null;
+            }
+
+            string[] entries = pathEnv.Split(new[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries);
+            foreach(string rawEntry in entries)
+            {
+                string dir = rawEntry.Trim().Trim('"');
+                if(string.IsNullOrEmpty(dir))
                 {
-                    if(_is64BitProcess)
+                    continue;
+                }
+
+                try
+                {
+                    // Direct match (e.g. $(scoop prefix ghostscript)\bin on PATH)
+                    var found = TryCreateVersionInfo(Path.Combine(dir, dllName));
+                    if(found != null)
                     {
-                        return FileName64;
+                        return found;
                     }
-                    return FileName32;
-                }
-            }
 
-            public static int GetRevision(ref GhostscriptVersion revision, int length)
-            {
-                if(_is64BitProcess)
+                    // Scoop's ghostscript manifest adds ...\lib to PATH; check sibling ...\bin
+                    string trimmedDir = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if(string.Equals(Path.GetFileName(trimmedDir), "lib", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string parentDir = Path.GetDirectoryName(trimmedDir);
+                        if(!string.IsNullOrEmpty(parentDir))
+                        {
+                            found = TryCreateVersionInfo(Path.Combine(parentDir, "bin", dllName));
+                            if(found != null)
+                            {
+                                return found;
+                            }
+                        }
+                    }
+                }
+                catch
                 {
-                    return GetRevision64(ref revision, length);
+                    // Skip malformed PATH entries
                 }
-                return GetRevision32(ref revision, length);
             }
 
-            public static int NewInstance(out IntPtr instance, IntPtr handle)
+            return null;
+        }
+
+        private static GhostscriptNET.GhostscriptVersionInfo FindInStandardInstallDirectories(string dllName)
+        {
+            GhostscriptNET.GhostscriptVersionInfo best = null;
+
+            // Check Scoop default per-user and global paths
+            var directCandidates = new List<string>();
+            try
             {
-                if(_is64BitProcess)
+                string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if(!string.IsNullOrEmpty(userProfile))
                 {
-                    return NewInstance64(out instance, handle);
+                    directCandidates.Add(Path.Combine(userProfile, "scoop", "apps", "ghostscript", "current", "bin", dllName));
                 }
-                return NewInstance32(out instance, handle);
             }
-
-            public static int InitializeWithArguments(IntPtr instance, int argc, string[] argv)
+            catch
             {
-                if(_is64BitProcess)
-                {
-                    return InitializeWithArguments64(instance, argc, argv);
-                }
-                return InitializeWithArguments32(instance, argc, argv);
+                // Ignore
             }
 
-            public static int Exit(IntPtr instance)
+            try
             {
-                if(_is64BitProcess)
+                string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                if(!string.IsNullOrEmpty(programData))
                 {
-                    return Exit64(instance);
+                    directCandidates.Add(Path.Combine(programData, "scoop", "apps", "ghostscript", "current", "bin", dllName));
                 }
-                return Exit32(instance);
             }
-
-            public static void DeleteInstance(IntPtr instance)
+            catch
             {
-                if(_is64BitProcess)
-                {
-                    DeleteInstance64(instance);
-                }
-                else
-                {
-                    DeleteInstance32(instance);
-                }
+                // Ignore
             }
 
-            public static int SetMessageHandlers(IntPtr instance, GhostscriptMessageEventHandler inputHandler, GhostscriptMessageEventHandler outputHandler, GhostscriptMessageEventHandler errorHandler)
+            foreach(string candidatePath in directCandidates)
             {
-                if(_is64BitProcess)
+                var found = TryCreateVersionInfo(candidatePath);
+                if(found != null && (best == null || CompareCandidates(found, best) > 0))
                 {
-                    return SetMessageHandlers64(instance, inputHandler, outputHandler, errorHandler);
+                    best = found;
                 }
-                return SetMessageHandlers32(instance, inputHandler, outputHandler, errorHandler);
             }
 
-            #region 32bit
-
-            private const string FileName32 = "gsdll32.dll";
-
-            [DllImport(FileName32, EntryPoint = "gsapi_revision")]
-            private static extern int GetRevision32(ref GhostscriptVersion revision, int length);
-
-            [DllImport(FileName32, EntryPoint = "gsapi_new_instance")]
-            private static extern int NewInstance32(out IntPtr instance, IntPtr caller_handle);
-
-            [DllImport(FileName32, EntryPoint = "gsapi_init_with_args", CharSet = CharSet.Ansi)]
-            private static extern int InitializeWithArguments32(IntPtr instance, int argc, string[] argv);
-
-            [DllImport(FileName32, EntryPoint = "gsapi_exit")]
-            private static extern int Exit32(IntPtr instance);
-
-            [DllImport(FileName32, EntryPoint = "gsapi_delete_instance")]
-            private static extern void DeleteInstance32(IntPtr instance);
-
-            [DllImport(FileName32, EntryPoint = "gsapi_set_stdio", CharSet = CharSet.Ansi)]
-            private static extern int SetMessageHandlers32(IntPtr instance, GhostscriptMessageEventHandler inputHandler, GhostscriptMessageEventHandler outputHandler, GhostscriptMessageEventHandler errorHandler);
-
-            #endregion
-
-            #region 64bit
-
-            private const string FileName64 = "gsdll64.dll";
-
-            [DllImport(FileName64, EntryPoint = "gsapi_revision")]
-            private static extern int GetRevision64(ref GhostscriptVersion revision, int length);
-
-            [DllImport(FileName64, EntryPoint = "gsapi_new_instance")]
-            private static extern int NewInstance64(out IntPtr pinstance, IntPtr caller_handle);
-
-            [DllImport(FileName64, EntryPoint = "gsapi_init_with_args", CharSet = CharSet.Ansi)]
-            private static extern int InitializeWithArguments64(IntPtr instance, int argc, string[] argv);
-
-            [DllImport(FileName64, EntryPoint = "gsapi_exit")]
-            private static extern int Exit64(IntPtr instance);
-
-            [DllImport(FileName64, EntryPoint = "gsapi_delete_instance")]
-            private static extern void DeleteInstance64(IntPtr instance);
-
-            [DllImport(FileName64, EntryPoint = "gsapi_set_stdio", CharSet = CharSet.Ansi)]
-            private static extern int SetMessageHandlers64(IntPtr instance, GhostscriptMessageEventHandler inputHandler, GhostscriptMessageEventHandler outputHandler, GhostscriptMessageEventHandler errorHandler);
-
-            #endregion
-
-            [StructLayout(LayoutKind.Sequential)]
-            public struct GhostscriptVersion
+            // Check standard Ghostscript installer roots (Program Files\gs\gs*\bin and C:\gs\gs*\bin)
+            var gsRoots = new List<string>();
+            try
             {
-                public readonly IntPtr Product;
-                public readonly IntPtr Copyright;
-                public readonly int Revision;
-                public readonly int RevisionDate;
+                string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                if(!string.IsNullOrEmpty(programFiles))
+                {
+                    gsRoots.Add(Path.Combine(programFiles, "gs"));
+                }
             }
+            catch
+            {
+                // Ignore
+            }
+
+            gsRoots.Add(@"C:\gs");
+
+            foreach(string root in gsRoots.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    if(!Directory.Exists(root))
+                    {
+                        continue;
+                    }
+
+                    foreach(string versionDir in Directory.GetDirectories(root, "gs*"))
+                    {
+                        string candidatePath = Path.Combine(versionDir, "bin", dllName);
+                        var found = TryCreateVersionInfo(candidatePath);
+                        if(found != null && (best == null || CompareCandidates(found, best) > 0))
+                        {
+                            best = found;
+                        }
+                    }
+                }
+                catch
+                {
+                    // Skip inaccessible directory
+                }
+            }
+
+            return best;
+        }
+
+        private static GhostscriptNET.GhostscriptVersionInfo TryCreateVersionInfo(
+            string dllPath,
+            Version knownVersion = null,
+            string libPath = null,
+            GhostscriptNET.GhostscriptLicense license = GhostscriptNET.GhostscriptLicense.GPL)
+        {
+            if(string.IsNullOrWhiteSpace(dllPath))
+            {
+                return null;
+            }
+
+            try
+            {
+                string fullPath = Path.GetFullPath(dllPath);
+                if(!File.Exists(fullPath))
+                {
+                    return null;
+                }
+
+                // Ensure native library architecture matches the current process
+                if(!IsCompatibleArchitecture(fullPath))
+                {
+                    return null;
+                }
+
+                Version version = (knownVersion != null && knownVersion.Major > 0)
+                    ? knownVersion
+                    : DetectDllVersion(fullPath);
+
+                string resolvedLibPath = libPath;
+                if(string.IsNullOrEmpty(resolvedLibPath))
+                {
+                    resolvedLibPath = InferLibPath(fullPath);
+                }
+
+                return new GhostscriptNET.GhostscriptVersionInfo(version, fullPath, resolvedLibPath, license);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool IsCompatibleArchitecture(string dllPath)
+        {
+            try
+            {
+                using(FileStream fs = new FileStream(dllPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using(BinaryReader reader = new BinaryReader(fs))
+                {
+                    if(fs.Length < 64)
+                    {
+                        return false;
+                    }
+
+                    // Check DOS MZ signature
+                    if(reader.ReadUInt16() != 0x5A4D)
+                    {
+                        return false;
+                    }
+
+                    fs.Position = 0x3C;
+                    int peOffset = reader.ReadInt32();
+                    if(peOffset < 0 || peOffset + 6 > fs.Length)
+                    {
+                        return false;
+                    }
+
+                    fs.Position = peOffset;
+                    // Check PE\0\0 signature
+                    if(reader.ReadUInt32() != 0x00004550)
+                    {
+                        return false;
+                    }
+
+                    ushort machine = reader.ReadUInt16();
+                    bool is64BitDll = (machine == 0x8664 || machine == 0xAA64 || machine == 0x0200);
+                    return is64BitDll == Environment.Is64BitProcess;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static Version DetectDllVersion(string dllPath)
+        {
+            try
+            {
+                FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(dllPath);
+                if(fvi.FileMajorPart > 0)
+                {
+                    return new Version(fvi.FileMajorPart, fvi.FileMinorPart, fvi.FileBuildPart);
+                }
+
+                Version parsed = TryParseVersion(fvi.ProductVersion) ?? TryParseVersion(fvi.FileVersion);
+                if(parsed != null)
+                {
+                    return parsed;
+                }
+            }
+            catch
+            {
+                // Fall back to directory name inspection
+            }
+
+            try
+            {
+                // Check parent directory names (e.g. ...\gs10.08.1\bin\gsdll64.dll or ...\10.08.1\bin\gsdll64.dll)
+                DirectoryInfo dir = new FileInfo(dllPath).Directory;
+                for(int depth = 0; depth < 3 && dir != null; depth++, dir = dir.Parent)
+                {
+                    Version parsed = TryParseVersion(dir.Name);
+                    if(parsed != null)
+                    {
+                        return parsed;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore
+            }
+
+            return new Version(0, 0);
+        }
+
+        private static string InferLibPath(string dllPath)
+        {
+            try
+            {
+                string binDir = Path.GetDirectoryName(dllPath);
+                if(string.IsNullOrEmpty(binDir))
+                {
+                    return string.Empty;
+                }
+
+                string rootDir = Path.GetDirectoryName(binDir);
+                if(string.IsNullOrEmpty(rootDir))
+                {
+                    return string.Empty;
+                }
+
+                var libDirs = new List<string>();
+                string libDir = Path.Combine(rootDir, "lib");
+                string fontsDir = Path.Combine(rootDir, "fonts");
+                if(Directory.Exists(libDir))
+                {
+                    libDirs.Add(libDir);
+                }
+                if(Directory.Exists(fontsDir))
+                {
+                    libDirs.Add(fontsDir);
+                }
+
+                return string.Join(Path.PathSeparator.ToString(CultureInfo.InvariantCulture), libDirs);
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        private static Version TryParseVersion(string text)
+        {
+            if(string.IsNullOrWhiteSpace(text))
+            {
+                return null;
+            }
+
+            string trimmed = text.Trim();
+            if(trimmed.StartsWith("gs", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed.Substring(2);
+            }
+
+            Version version;
+            if(Version.TryParse(trimmed, out version) && version.Major > 0)
+            {
+                return version;
+            }
+
+            return null;
+        }
+
+        private static int CompareCandidates(GhostscriptNET.GhostscriptVersionInfo a, GhostscriptNET.GhostscriptVersionInfo b)
+        {
+            Version va = a.Version ?? new Version(0, 0);
+            Version vb = b.Version ?? new Version(0, 0);
+            int cmp = va.CompareTo(vb);
+            if(cmp != 0)
+            {
+                return cmp;
+            }
+
+            // Prefer GPL if versions are equal
+            if(a.LicenseType == GhostscriptNET.GhostscriptLicense.GPL && b.LicenseType != GhostscriptNET.GhostscriptLicense.GPL)
+            {
+                return 1;
+            }
+            if(b.LicenseType == GhostscriptNET.GhostscriptLicense.GPL && a.LicenseType != GhostscriptNET.GhostscriptLicense.GPL)
+            {
+                return -1;
+            }
+
+            return 0;
+        }
+
+        private class OutputCapturingStdIO : GhostscriptNET.GhostscriptStdIO
+        {
+            public StringBuilder OutputBuilder { get; } = new StringBuilder();
+            public StringBuilder ErrorBuilder { get; } = new StringBuilder();
+
+            public OutputCapturingStdIO() : base(false, true, true) { }
+
+            public override void StdIn(out string input, int count) { input = null; }
+            public override void StdOut(string output) { OutputBuilder.Append(output); }
+            public override void StdError(string error) { ErrorBuilder.Append(error); }
         }
     }
 }

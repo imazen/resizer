@@ -71,11 +71,15 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="license.txt" />
-    <EmbeddedResource Include="Native.xml" />
     <Content Include="readme.txt" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Ghostscript\Resources\pdfInfo.ps" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Ghostscript.NET">
+      <Version>1.3.2</Version>
+    </PackageReference>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\Core\ImageResizer.csproj">
