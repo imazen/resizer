@@ -1,6 +1,5 @@
 name: Build
 
-# lOOK INTO ADDING RELEASE DRAFTER action
 on:
   push:
     branches:
@@ -15,12 +14,22 @@ on:
   release:
     types: [ published ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
@@ -45,20 +54,24 @@ jobs:
         if: steps.version.outputs.is_valid == 'true' && github.event_name == 'release'
           
 
+      # StartHere requires Visual Studio web targets unavailable to dotnet build.
+      - name: Exclude the legacy ASP.NET sample from the runner's solution
+        run: dotnet sln ImageResizer.sln remove examples/StartHere/StartHere.csproj
+
       - name: Clear & clean on release or cache miss
         run: |
-          dotnet clean --configuration Release
+          dotnet clean ImageResizer.sln --configuration Release
           dotnet nuget locals all --clear
         if: steps.cache.outputs.cache-hit != 'true' || github.event_name == 'release'
 
       - name: Restore packages
-        run: dotnet restore
+        run: dotnet restore ImageResizer.sln --locked-mode
           
       - name: Build Solution
-        run:  dotnet build --maxcpucount:1 -c Release ImageResizer.sln 
+        run: dotnet build --maxcpucount:1 -c Release ImageResizer.sln --no-restore
       
       - name: Test Solution AnyCPU (except azure)
-        run: dotnet test  -c Release  --filter "FullyQualifiedName!~Azure" ImageResizer.sln  --blame --no-build
+        run: dotnet test -c Release --filter "FullyQualifiedName!~Azure" ImageResizer.sln --blame --no-build --logger trx --results-directory TestResults
 
 #      - name: Test Solution x86 (except azure)
 #        run: dotnet test  -c Release  --filter "FullyQualifiedName!~Azure" ImageResizer.sln  --blame --no-build --arch x86
@@ -69,13 +82,15 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: TestResults-${{matrix.os}}
+          name: TestResults-${{ runner.os }}
           path: TestResults/
+          if-no-files-found: ignore
 
       - name: Pack
-        run: dotnet pack ImageResizer.sln -c Release --include-source --output uploading
+        run: dotnet pack ImageResizer.sln -c Release --no-build --include-source --output uploading
       
       - name: Add Azure & Myget Nuget feed
+        if: steps.version.outputs.is_valid == 'true' && github.event_name == 'release'
         run: |
           dotnet nuget add source --name azureimazen "https://pkgs.dev.azure.com/imazenio/_packaging/imazenio/nuget/v3/index.json"
           dotnet nuget add source --name mygetimazen "https://www.myget.org/F/imazen-nightlies/api/v2/package"
