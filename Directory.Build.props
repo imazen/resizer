@@ -39,7 +39,7 @@
  
     <PropertyGroup>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-        <NoWarn>NU1603</NoWarn>
+        <NoWarn>$(NoWarn);NU1603;CS1591</NoWarn>
         <DisableImplicitNuGetFallbackFolder>true</DisableImplicitNuGetFallbackFolder>
     </PropertyGroup>
 
