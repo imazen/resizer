@@ -979,7 +979,8 @@ namespace ImageResizer
 
         protected override RequestedAction PostDecodeStream(ref Bitmap b, ResizeSettings settings)
         {
-            var autorotate = settings.Get<bool>("autorotate", settings.Get<bool>("autorotate.default", true));
+            var autorotate = settings == null ||
+                             settings.Get<bool>("autorotate", settings.Get<bool>("autorotate.default", true));
 
             if (!autorotate) return RequestedAction.None;
 
@@ -994,7 +995,7 @@ namespace ImageResizer
                 return RequestedAction.None;
             }
 
-            if (pi == null) return RequestedAction.None;
+            if (pi == null || pi.Value == null) return RequestedAction.None;
 
             var total = 0;
 

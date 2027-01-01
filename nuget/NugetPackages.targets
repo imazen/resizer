@@ -11,6 +11,7 @@
     <PropertyGroup Condition="!$(MSBuildProjectName.EndsWith('WebConfig'))">
         <IncludeSymbols>true</IncludeSymbols>
         <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
     </PropertyGroup>
 
     <ItemGroup Condition="!$(MSBuildProjectName.EndsWith('WebConfig'))">

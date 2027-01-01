@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
@@ -23,7 +23,7 @@
   </ItemGroup>
   
   <ItemGroup>
-      <PackageReference Include="Imazen.Common" Version="0.9.0" />
+      <PackageReference Include="Imazen.Common" Version="0.9.1" />
       <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.3.0" />
       <PackageReference Include="System.Memory" Version="4.6.3" />
       <PackageReference Include="xunit" Version="2.9.3" />
